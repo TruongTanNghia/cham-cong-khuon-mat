@@ -1,0 +1,551 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Ôn tập vấn đáp — Hệ thống nhận diện khuôn mặt</title>
+<style>
+  :root{
+    --bg:#05080d; --panel:#0a111d; --panel2:#0e1626;
+    --line:rgba(74,222,193,.16); --line2:rgba(74,222,193,.38);
+    --ink:#e9f6f1; --mut:#8ea4b5;
+    --acc:#35f0c2; --acc2:#ffc466; --warn:#ff7b7b; --info:#55d0ff;
+  }
+  *{box-sizing:border-box; margin:0; padding:0}
+  html{scroll-behavior:smooth}
+  body{
+    background:var(--bg); color:var(--ink);
+    font-family:"Segoe UI", system-ui, -apple-system, sans-serif;
+    font-size:16.5px; line-height:1.75;
+    background-image:
+      radial-gradient(1100px 460px at 50% -8%, rgba(53,240,194,.10), transparent 70%),
+      repeating-linear-gradient(0deg, transparent 0 39px, var(--line) 39px 40px),
+      repeating-linear-gradient(90deg, transparent 0 39px, var(--line) 39px 40px);
+    background-attachment:fixed;
+  }
+  .wrap{max-width:960px; margin:0 auto; padding:28px 20px 90px}
+
+  /* ── hero ── */
+  .hero{border:1px solid var(--line2); border-radius:16px; padding:30px 28px;
+        background:linear-gradient(180deg, rgba(53,240,194,.07), transparent 55%), var(--panel);}
+  .hero .kicker{font-size:.78rem; letter-spacing:.28em; color:var(--acc); font-weight:700; text-transform:uppercase}
+  .hero h1{font-size:1.75rem; line-height:1.3; margin:.35rem 0 .5rem}
+  .hero p{color:var(--mut)}
+  .memnums{display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:10px; margin-top:20px}
+  .memnums div{border:1px solid var(--line); border-radius:12px; padding:12px 14px; background:var(--panel2)}
+  .memnums b{display:block; font-size:1.5rem; color:var(--acc); font-variant-numeric:tabular-nums}
+  .memnums span{font-size:.8rem; color:var(--mut)}
+
+  /* ── nav ── */
+  nav{position:sticky; top:0; z-index:50; background:rgba(5,8,13,.9); backdrop-filter:blur(8px);
+      border-bottom:1px solid var(--line); margin:26px -20px 0; padding:10px 20px;
+      display:flex; gap:6px; flex-wrap:wrap}
+  nav a{color:var(--mut); text-decoration:none; font-size:.85rem; padding:5px 11px;
+        border-radius:8px; border:1px solid transparent}
+  nav a:hover{color:var(--acc); border-color:var(--line2)}
+
+  h2{font-size:1.35rem; margin:52px 0 6px; padding-top:10px; color:var(--acc);
+     display:flex; align-items:baseline; gap:12px}
+  h2 .no{font-size:.85rem; color:var(--mut); letter-spacing:.15em}
+  h2 + .sub{color:var(--mut); margin-bottom:18px; font-size:.95rem}
+  h3{font-size:1.05rem; margin:26px 0 8px; color:var(--ink)}
+
+  .card{background:var(--panel); border:1px solid var(--line); border-radius:14px;
+        padding:20px 22px; margin:14px 0}
+  .card.hl{border-color:var(--line2)}
+  p{margin:.5rem 0}
+  .mut{color:var(--mut)}
+  b, strong{color:#fff}
+  .acc{color:var(--acc)} .acc2{color:var(--acc2)} .warn{color:var(--warn)} .info{color:var(--info)}
+
+  code{font-family:Consolas, "Cascadia Mono", monospace; font-size:.9em;
+       background:var(--panel2); border:1px solid var(--line); border-radius:6px; padding:1px 7px; color:var(--acc)}
+  .formula{font-family:"Cambria Math", Cambria, Georgia, serif; font-size:1.15rem; text-align:center;
+           background:var(--panel2); border:1px solid var(--line2); border-radius:10px;
+           padding:14px 18px; margin:12px 0; color:#fff}
+  .formula .tag{float:right; color:var(--mut); font-size:.85rem; font-family:"Segoe UI",sans-serif}
+
+  /* pipeline flow */
+  .flow{display:flex; flex-wrap:wrap; gap:0; align-items:stretch; margin:16px 0}
+  .flow .step{flex:1 1 150px; background:var(--panel2); border:1px solid var(--line2);
+              border-radius:12px; padding:13px 12px; text-align:center; position:relative; margin-right:26px}
+  .flow .step:last-child{margin-right:0}
+  .flow .step:not(:last-child)::after{content:"▶"; color:var(--acc); position:absolute;
+              right:-21px; top:50%; transform:translateY(-50%); font-size:.8rem}
+  .flow .step b{display:block; color:var(--acc); font-size:.95rem}
+  .flow .step i{display:block; color:var(--mut); font-size:.78rem; font-style:normal; margin-top:3px}
+  .flow .step .t{display:inline-block; margin-top:7px; font-size:.75rem; color:var(--acc2);
+                 border:1px dashed rgba(255,196,102,.45); border-radius:99px; padding:1px 9px}
+
+  table{border-collapse:collapse; width:100%; margin:12px 0; font-size:.92rem}
+  th{font-size:.75rem; text-transform:uppercase; letter-spacing:.12em; color:var(--mut);
+     text-align:left; border-bottom:1px solid var(--line2); padding:8px 12px}
+  td{border-bottom:1px solid var(--line); padding:8px 12px; vertical-align:top}
+  tr:hover td{background:rgba(53,240,194,.05)}
+  td.num{font-variant-numeric:tabular-nums; color:var(--acc); white-space:nowrap}
+
+  ul,ol{padding-left:24px; margin:.5rem 0}
+  li{margin:.3rem 0}
+  li::marker{color:var(--acc)}
+
+  /* Q&A */
+  details{background:var(--panel); border:1px solid var(--line); border-radius:12px;
+          margin:10px 0; overflow:hidden}
+  details[open]{border-color:var(--line2)}
+  summary{cursor:pointer; padding:14px 18px; font-weight:600; list-style:none;
+          display:flex; gap:12px; align-items:baseline}
+  summary::before{content:"❯"; color:var(--acc); transition:transform .2s; flex:0 0 auto}
+  details[open] summary::before{transform:rotate(90deg)}
+  summary:hover{color:var(--acc)}
+  details .a{padding:2px 18px 16px 44px; color:var(--ink); border-top:1px dashed var(--line)}
+  details .a p{margin:.55rem 0}
+  .qtag{font-size:.68rem; letter-spacing:.1em; color:var(--acc2); border:1px solid rgba(255,196,102,.4);
+        border-radius:99px; padding:1px 9px; font-weight:500; flex:0 0 auto}
+
+  .tip{border-left:3px solid var(--acc2); background:rgba(255,196,102,.06);
+       border-radius:0 10px 10px 0; padding:12px 16px; margin:14px 0; font-size:.95rem}
+  .tip b{color:var(--acc2)}
+
+  .grid2{display:grid; grid-template-columns:1fr 1fr; gap:14px}
+  @media(max-width:760px){.grid2{grid-template-columns:1fr}}
+
+  footer{margin-top:60px; text-align:center; color:var(--mut); font-size:.85rem;
+         border-top:1px solid var(--line); padding-top:18px}
+
+  @media print{
+    :root{--bg:#fff; --panel:#fff; --panel2:#f4f6f5; --ink:#111; --mut:#555;
+          --acc:#067a58; --acc2:#9a5b00; --line:#ccc; --line2:#999}
+    body{background:#fff; font-size:12.5px}
+    nav{display:none}
+    details{page-break-inside:avoid}
+    details .a{display:block}
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<!-- ═══════════ HERO ═══════════ -->
+<header class="hero">
+  <div class="kicker">◈ Ôn tập vấn đáp · Thị giác máy tính</div>
+  <h1>Hệ thống nhận diện khuôn mặt &amp; điểm danh thời gian thực<br>
+      <span class="acc">YuNet + SFace · FastAPI · Next.js</span></h1>
+  <p>Toàn bộ kỹ thuật, thuật toán, pipeline và số liệu của bài tập lớn — kèm 20 câu hỏi
+     thầy hay hỏi (bấm vào câu hỏi để xem gợi ý trả lời).</p>
+  <div class="memnums">
+    <div><b>0,363</b><span>ngưỡng cosine — dưới là “người lạ”</span></div>
+    <div><b>128D</b><span>số chiều embedding SFace</span></div>
+    <div><b>~40 ms</b><span>1 khung + 1 mặt (đầu-cuối) ≈ 25 FPS</span></div>
+    <div><b>480 px</b><span>bề rộng khung gửi lên backend</span></div>
+    <div><b>60 s</b><span>cooldown chống ghi điểm danh trùng</span></div>
+    <div><b>15 giá trị</b><span>đầu ra YuNet mỗi mặt (4+10+1)</span></div>
+  </div>
+</header>
+
+<nav>
+  <a href="#s1">1. Kiến trúc</a>
+  <a href="#s2">2. Pipeline</a>
+  <a href="#s3">3. YuNet</a>
+  <a href="#s4">4. Căn chỉnh</a>
+  <a href="#s5">5. SFace</a>
+  <a href="#s6">6. So khớp</a>
+  <a href="#s7">7. Real-time</a>
+  <a href="#s8">8. Số liệu</a>
+  <a href="#s9">9. Hỏi – đáp</a>
+  <a href="#s10">10. Thuật ngữ</a>
+</nav>
+
+<!-- ═══════════ 1. KIẾN TRÚC ═══════════ -->
+<h2 id="s1"><span class="no">01</span>Kiến trúc hệ thống</h2>
+<p class="sub">Câu mở màn kinh điển: “Em vẽ cho thầy kiến trúc hệ thống của em.”</p>
+
+<div class="card hl">
+  <div class="flow">
+    <div class="step"><b>Trình duyệt</b><i>Next.js · webcam · vẽ canvas</i><span class="t">UI</span></div>
+    <div class="step"><b>HTTP localhost</b><i>JPEG lên · JSON về</i><span class="t">giao tiếp</span></div>
+    <div class="step"><b>Backend Python</b><i>FastAPI · YuNet · SFace</i><span class="t">toàn bộ thuật toán</span></div>
+    <div class="step"><b>Lưu trữ</b><i>people.json · logs.json</i><span class="t">100% cục bộ</span></div>
+  </div>
+  <p><strong>Nguyên tắc tách lớp:</strong> giao diện <em>không biết gì</em> về thuật toán —
+     nó chỉ gửi ảnh và vẽ kết quả. Toàn bộ trí tuệ (phát hiện, căn chỉnh, embedding, so khớp,
+     điểm danh) nằm trong <code>backend/main.py</code>. Muốn thay SFace bằng ArcFace chỉ cần
+     sửa backend, giao diện giữ nguyên.</p>
+  <p><strong>Vì sao chạy cục bộ?</strong> Dữ liệu khuôn mặt là <b>sinh trắc học</b> — nhạy cảm
+     về quyền riêng tư. Xử lý tại máy nghĩa là không ảnh nào rời khỏi máy người dùng, không
+     phụ thuộc mạng, chi phí bằng 0.</p>
+</div>
+
+<div class="grid2">
+  <div class="card">
+    <h3>5 trang chức năng</h3>
+    <ul>
+      <li><b>Trực tiếp</b> — nhận diện qua webcam, vẽ khung + tên + %</li>
+      <li><b>Đăng ký</b> — thu 3–5 mẫu/người từ webcam hoặc ảnh</li>
+      <li><b>Ảnh tĩnh</b> — nhận diện mọi mặt trong 1 ảnh upload</li>
+      <li><b>Điểm danh</b> — lịch sử, lọc, xuất CSV (có BOM cho Excel)</li>
+      <li><b>Quản lý</b> — sửa tên, thêm mẫu, xoá người</li>
+    </ul>
+  </div>
+  <div class="card">
+    <h3>6 API chính của backend</h3>
+    <ul>
+      <li><code>POST /api/recognize</code> — dò + so khớp (+ tự điểm danh)</li>
+      <li><code>POST /api/analyze</code> — dò + trả embedding (để đăng ký)</li>
+      <li><code>GET/POST /api/people</code> — danh sách / đăng ký người</li>
+      <li><code>PATCH/DELETE /api/people/{id}</code> — sửa / xoá</li>
+      <li><code>GET/POST/DELETE /api/logs</code> — nhật ký điểm danh</li>
+      <li><code>GET /api/health</code> — trạng thái hệ thống</li>
+    </ul>
+  </div>
+</div>
+
+<!-- ═══════════ 2. PIPELINE ═══════════ -->
+<h2 id="s2"><span class="no">02</span>Pipeline nhận diện — 4 khâu phải thuộc lòng</h2>
+<p class="sub">Đây là “xương sống” của mọi hệ nhận diện khuôn mặt hiện đại. Thuộc thứ tự + vai trò từng khâu.</p>
+
+<div class="card hl">
+  <div class="flow">
+    <div class="step"><b>① Phát hiện</b><i>YuNet — mặt ở đâu?</i><span class="t">12,2 ms</span></div>
+    <div class="step"><b>② Căn chỉnh</b><i>alignCrop — đưa về chuẩn 112×112</i><span class="t">~1 ms</span></div>
+    <div class="step"><b>③ Embedding</b><i>SFace — mặt → véc-tơ 128D</i><span class="t">13,6 ms/mặt</span></div>
+    <div class="step"><b>④ So khớp</b><i>cosine + ngưỡng — là ai?</i><span class="t">&lt;2 ms</span></div>
+  </div>
+  <p><strong>Cách nhớ:</strong> <em>“Ở đâu? → Chỉnh lại! → Thành số! → Là ai?”</em></p>
+  <p>Mỗi khâu có input/output rõ ràng:
+     ảnh → <b>khung bao + 5 landmark</b> → <b>ảnh mặt chuẩn 112×112</b> →
+     <b>véc-tơ 128 chiều</b> → <b>tên người hoặc “người lạ”</b>.</p>
+</div>
+
+<div class="tip"><b>Ý then chốt để nói với thầy:</b> bài toán của em là <b>định danh tập mở
+(open-set identification)</b> — khác với verification (so 1-1) và closed-set (luôn chọn người
+giống nhất). Hệ tập mở phải biết <em>từ chối</em>: nếu độ giống cao nhất vẫn dưới ngưỡng thì
+trả lời “người lạ” chứ không gán bừa tên.</div>
+
+<!-- ═══════════ 3. YUNET ═══════════ -->
+<h2 id="s3"><span class="no">03</span>Khâu ① — Phát hiện khuôn mặt: YuNet</h2>
+<p class="sub">“Vì sao em không dùng Haar Cascade / MTCNN?” — chuẩn bị sẵn phần này.</p>
+
+<div class="card">
+  <h3>YuNet là gì?</h3>
+  <ul>
+    <li>Mô hình CNN phát hiện khuôn mặt <b>một giai đoạn (one-stage)</b>,
+        <b>không dùng anchor (anchor-free)</b>, thiết kế tối giản có chủ đích.</li>
+    <li>Chỉ <b>~76.000 tham số</b>, file ONNX nặng <b>232 KB</b> — chạy mili-giây trên CPU.</li>
+    <li>Mỗi khuôn mặt trả về <b>15 giá trị</b>: khung bao (x, y, w, h) + <b>5 điểm mốc</b>
+        (2 mắt, mũi, 2 khóe miệng) + điểm tin cậy. Năm điểm mốc này dùng luôn cho khâu căn chỉnh
+        → <b>tiết kiệm 1 mô hình dò landmark riêng</b>.</li>
+    <li>Tham số hệ thống dùng: <code>score_threshold = 0,6</code>, <code>nms_threshold = 0,3</code>.</li>
+  </ul>
+  <h3>NMS — Non-Maximum Suppression (hay bị hỏi xoáy)</h3>
+  <p>Mạng thường đề xuất <em>nhiều khung chồng nhau</em> quanh cùng một khuôn mặt. NMS giữ khung
+     có điểm cao nhất, rồi <b>loại các khung trùng lặp</b> có IoU (tỷ lệ diện tích giao/hợp) vượt
+     ngưỡng 0,3 với khung đã giữ. Lặp đến hết → mỗi mặt chỉ còn đúng 1 khung.</p>
+  <h3>So sánh nhanh các detector</h3>
+  <table>
+    <tr><th>Phương pháp</th><th>Nguyên lý</th><th>Ưu</th><th>Nhược</th></tr>
+    <tr><td><b>Viola–Jones (Haar)</b> 2001</td><td>đặc trưng Haar + AdaBoost + cascade</td>
+        <td>rất nhanh, không cần GPU</td><td>kém với mặt nghiêng, ánh sáng phức tạp</td></tr>
+    <tr><td><b>MTCNN</b> 2016</td><td>3 CNN nối tầng (P-Net → R-Net → O-Net)</td>
+        <td>chính xác, có landmark</td><td>chậm trên CPU (nhiều lần suy luận)</td></tr>
+    <tr><td><b>RetinaFace</b> 2020</td><td>một giai đoạn, giám sát đa nhiệm</td>
+        <td>độ chính xác hàng đầu</td><td>mô hình nặng với CPU</td></tr>
+    <tr><td><b>YuNet</b> 2023 ✔</td><td>một giai đoạn, anchor-free, siêu nhẹ</td>
+        <td>mili-giây trên CPU, kèm landmark, 232 KB</td><td>kém hơn mô hình lớn ở mặt rất nhỏ/khó</td></tr>
+  </table>
+</div>
+
+<!-- ═══════════ 4. CĂN CHỈNH ═══════════ -->
+<h2 id="s4"><span class="no">04</span>Khâu ② — Căn chỉnh (alignment)</h2>
+<p class="sub">Khâu nhỏ nhưng thầy rất thích hỏi: “Bỏ căn chỉnh đi có được không?”</p>
+
+<div class="card">
+  <p><strong>Vấn đề:</strong> ảnh cắt thô từ khung bao có tư thế đầu, độ nghiêng, vị trí mặt
+     khác nhau mỗi khung hình → cùng một người nhưng đầu vào mạng khác nhau → embedding dao động.</p>
+  <p><strong>Giải pháp:</strong> dùng <b>phép biến đổi đồng dạng (similarity transform)</b> —
+     gồm xoay + co giãn + tịnh tiến — ánh xạ <b>5 điểm mốc</b> phát hiện được về 5 vị trí
+     <em>quy chuẩn cố định</em> trên ảnh <b>112×112</b>. Trong OpenCV đây là thao tác
+     <code>FaceRecognizerSF.alignCrop(ảnh, hàng_YuNet)</code>.</p>
+  <p><strong>Trả lời câu “bỏ được không?”:</strong> về kỹ thuật vẫn chạy, nhưng độ tương đồng
+     cùng-người giảm rõ vì mạng SFace được <em>huấn luyện trên ảnh đã căn chỉnh</em> — đầu vào
+     lệch phân phối huấn luyện thì embedding kém ổn định, tỷ lệ nhận sót tăng.</p>
+</div>
+
+<!-- ═══════════ 5. SFACE ═══════════ -->
+<h2 id="s5"><span class="no">05</span>Khâu ③ — Trích đặc trưng: SFace &amp; embedding</h2>
+<p class="sub">Phần “học sâu” nhất của bài — nắm chắc khái niệm embedding là ăn điểm.</p>
+
+<div class="card">
+  <h3>Embedding là gì?</h3>
+  <p>Là <b>véc-tơ đặc trưng</b> do mạng CNN sinh ra, đại diện cho danh tính khuôn mặt trong
+     không gian nhiều chiều. Mạng được huấn luyện sao cho: ảnh <b>cùng người → véc-tơ gần nhau</b>,
+     ảnh <b>khác người → véc-tơ xa nhau</b>. SFace cho véc-tơ <b>128 chiều</b>.
+     Sau đó việc “nhận diện” trở thành bài toán hình học đơn giản: đo khoảng cách giữa các véc-tơ.</p>
+  <h3>Chuẩn hoá L2 — vì sao phải làm?</h3>
+  <div class="formula">ê = e / ‖e‖₂ <span class="tag">(mọi véc-tơ về độ dài 1 — nằm trên mặt cầu đơn vị)</span></div>
+  <p>Vì mô hình huấn luyện trên <b>siêu cầu (hypersphere)</b>: chỉ <em>hướng</em> của véc-tơ mang
+     thông tin danh tính, độ dài không mang nghĩa. Chuẩn hoá xong thì cosine similarity = tích
+     vô hướng, tính cực nhanh.</p>
+  <h3>Dòng tiến hoá hàm mất mát (trả lời “SFace khác FaceNet chỗ nào?”)</h3>
+  <table>
+    <tr><th>Mô hình</th><th>Hàm mất mát</th><th>Ý tưởng</th></tr>
+    <tr><td><b>FaceNet</b> 2015</td><td>Triplet loss</td>
+        <td>kéo (anchor, positive) lại gần, đẩy (anchor, negative) ra xa — cần khai thác bộ ba khéo, huấn luyện khó</td></tr>
+    <tr><td><b>ArcFace</b> 2019</td><td>Additive Angular Margin</td>
+        <td>ép <b>lề góc</b> giữa các lớp trên siêu cầu → các danh tính tách bạch hơn hẳn softmax thường</td></tr>
+    <tr><td><b>SFace</b> 2021 ✔</td><td>Sigmoid-constrained Hypersphere</td>
+        <td>ràng buộc sigmoid mềm hai phía (nội lớp / liên lớp) → <b>bền với nhiễu nhãn</b> trong dữ liệu huấn luyện</td></tr>
+  </table>
+  <p class="mut">Bản SFace em dùng do OpenCV Zoo phân phối dạng ONNX (38,7 MB), công bố độ chính xác
+     &gt;99% trên bộ đối sánh LFW — số của tác giả, không phải số em tự đo.</p>
+</div>
+
+<!-- ═══════════ 6. SO KHỚP ═══════════ -->
+<h2 id="s6"><span class="no">06</span>Khâu ④ — So khớp tập mở &amp; ngưỡng quyết định</h2>
+<p class="sub">Chỗ có nhiều công thức nhất — 4 công thức, học đúng thứ tự này.</p>
+
+<div class="card">
+  <div class="formula">s(a, b) = a · b ∈ [−1; 1] <span class="tag">(1) cosine similarity sau chuẩn hoá</span></div>
+  <div class="formula">s* = max<sub>p</sub> max<sub>i</sub> s(q, m<sub>p,i</sub>) <span class="tag">(2) so với mọi mẫu của mọi người, lấy max</span></div>
+  <div class="formula">s* ≥ τ = 0,363 → gán tên;&nbsp;&nbsp; s* &lt; τ → “người lạ” <span class="tag">(3) quyết định tập mở</span></div>
+  <div class="formula">c = 0,5 + 0,5·(s* − τ)/(1 − τ) <span class="tag">(4) quy đổi độ tin cậy hiển thị 50–100%</span></div>
+
+  <h3>Ngưỡng τ = 0,363 lấy ở đâu? Đổi thì sao?</h3>
+  <ul>
+    <li>Giá trị do <b>nhóm tác giả SFace khuyến nghị</b> trong OpenCV Zoo cho đúng mô hình này
+        (rút từ thực nghiệm trên tập đối sánh chuẩn).</li>
+    <li><b>Hạ τ</b> → dễ nhận hơn nhưng tăng <b>nhận nhầm</b> (False Accept — người lạ thành người quen).</li>
+    <li><b>Nâng τ</b> → an toàn hơn nhưng tăng <b>từ chối nhầm</b> (False Reject — chính chủ bị báo “người lạ”).</li>
+    <li>Với điểm danh, <b>nhận nhầm nghiêm trọng hơn bỏ sót</b> (bỏ sót chỉ cần nhìn camera thêm
+        một nhịp) → giữ ngưỡng khuyến nghị, không hạ để “dễ nhận”.</li>
+  </ul>
+  <h3>Vì sao mỗi người lưu 3–5 mẫu?</h3>
+  <p>Một mẫu chỉ chụp được một tư thế/biểu cảm. Nhiều mẫu ở các góc khác nhau giúp
+     <b>bao phủ biến thiên</b> — công thức (2) lấy max trên các mẫu nên chỉ cần khớp
+     tốt với <em>một</em> mẫu là nhận được. Trùng tên khi đăng ký → mẫu mới được nối vào hồ sơ cũ.</p>
+</div>
+
+<!-- ═══════════ 7. REALTIME ═══════════ -->
+<h2 id="s7"><span class="no">07</span>Kỹ thuật hệ thống — vì sao chạy được thời gian thực</h2>
+<p class="sub">Phần này thể hiện tư duy kỹ sư — thầy hỏi “sao em không bị lag?” là kể được 5 ý.</p>
+
+<div class="grid2">
+  <div class="card">
+    <h3>① Thu nhỏ khung hình về 480 px</h3>
+    <p>Chi phí dò tăng gần tuyến tính theo số điểm ảnh: 480×360 hết <b>12,2 ms</b>,
+       1280×720 hết <b>81,5 ms</b> — gửi khung to là tự phá vỡ ngân sách 50 ms/khung.
+       Ảnh tĩnh thì cho phép cạnh dài tới 1.280 px (không cần realtime), toạ độ quy đổi ngược về ảnh gốc.</p>
+  </div>
+  <div class="card">
+    <h3>② Tự điều tốc (backpressure)</h3>
+    <p>Vòng lặp <b>chỉ gửi khung kế tiếp khi khung trước đã trả lời</b>. Máy nhanh → FPS cao,
+       máy chậm → FPS tự giảm, nhưng <b>độ trễ không bao giờ tích luỹ</b> — không có hàng đợi
+       yêu cầu dồn ứ khiến hình vẽ “đuổi theo” quá khứ.</p>
+  </div>
+  <div class="card">
+    <h3>③ Nén JPEG chất lượng 0,75</h3>
+    <p>Cân bằng giữa dung lượng gửi (~30–100 KB/khung) và đủ chi tiết cho mô hình.
+       Kênh truyền là localhost nên chi phí mạng nhỏ, nhưng nén/giải nén vẫn nằm trong 26 ms đầu-cuối.</p>
+  </div>
+  <div class="card">
+    <h3>④ Khoá suy luận đơn luồng</h3>
+    <p>Mô hình OpenCV <b>không thread-safe</b> → backend dùng một khoá (mutex) cho mọi suy luận.
+       Với mô hình 1 máy – 1 camera thì không thành nút thắt; muốn nhiều camera phải chạy nhiều
+       tiến trình (nêu ở hướng phát triển).</p>
+  </div>
+  <div class="card">
+    <h3>⑤ Cooldown điểm danh 60 giây</h3>
+    <p>Không có nó: 25 FPS × 60 s = <b>1.500 bản ghi/phút</b> cho một người đứng trước camera.
+       Cooldown giữ trong RAM theo từng người; nhật ký ghi xuống <code>logs.json</code> bằng
+       <b>ghi nguyên tử</b> (ghi file tạm → đổi tên) để không hỏng dữ liệu nếu tiến trình bị ngắt.</p>
+  </div>
+  <div class="card">
+    <h3>⑥ Vì sao JSON, không phải MySQL?</h3>
+    <p>Phạm vi: vài chục người, vài nghìn dòng log, một máy, không truy cập đồng thời.
+       JSON mở xem được bằng mắt, sao lưu bằng copy file, <b>0 bước cài đặt</b>.
+       Đánh đổi: không phù hợp đa người dùng → hướng phát triển là SQLite.</p>
+  </div>
+</div>
+
+<!-- ═══════════ 8. SỐ LIỆU ═══════════ -->
+<h2 id="s8"><span class="no">08</span>Số liệu thực nghiệm — học thuộc 5 con số in đậm</h2>
+<p class="sub">Máy đo: AMD Ryzen 5 4600H (6 nhân), 24 GB RAM, không GPU rời — mọi thứ chạy CPU.</p>
+
+<div class="card hl">
+  <table>
+    <tr><th>Khâu</th><th>Điều kiện</th><th>Thời gian</th></tr>
+    <tr><td>Phát hiện YuNet</td><td>khung 480×360</td><td class="num"><b>12,2 ms</b></td></tr>
+    <tr><td>Phát hiện YuNet</td><td>khung 640×480</td><td class="num">23,7 ms</td></tr>
+    <tr><td>Phát hiện YuNet</td><td>khung 1280×720</td><td class="num">81,5 ms</td></tr>
+    <tr><td>Căn chỉnh + embedding SFace</td><td>mỗi khuôn mặt</td><td class="num"><b>13,6 ms</b></td></tr>
+    <tr><td>So khớp cosine</td><td>10 người × 4 mẫu</td><td class="num">0,33 ms</td></tr>
+    <tr><td>So khớp cosine</td><td>50 người × 4 mẫu</td><td class="num"><b>1,64 ms</b></td></tr>
+    <tr><td>Đầu-cuối HTTP</td><td>khung 480×360, 0 mặt</td><td class="num"><b>26,1 ms</b></td></tr>
+    <tr><td>Đầu-cuối (ước lượng)</td><td>1 khuôn mặt</td><td class="num"><b>≈ 40 ms → ~25 FPS</b></td></tr>
+  </table>
+  <p><strong>Công thức nói miệng:</strong> tổng thời gian ≈ <b>26 + 13,6·k</b> ms với k khuôn mặt →
+     1 mặt ~25 FPS, 2 mặt ~18–19 FPS, vẫn trên mục tiêu 20 FPS với 1 mặt.
+     So khớp <b>gần như miễn phí</b> nhờ NumPy véc-tơ hoá — 50 người mới tốn 1,64 ms,
+     nên quy mô lớp học chưa cần chỉ mục gần đúng (FAISS…).</p>
+  <p><strong>Cách đo (nói được là cộng điểm):</strong> warm-up 1 lần loại chi phí khởi tạo →
+     lặp 30–40 lần → lấy trung bình, dùng <code>perf_counter</code>; đo đầu-cuối từ phía client
+     để bao gồm cả nén JPEG + truyền + giải mã.</p>
+</div>
+
+<!-- ═══════════ 9. HỎI ĐÁP ═══════════ -->
+<h2 id="s9"><span class="no">09</span>20 câu thầy hay hỏi — bấm để xem gợi ý trả lời</h2>
+<p class="sub">Tự trả lời to thành tiếng trước, rồi mới bấm mở đáp án. Câu nào lúng túng thì đọc lại mục tương ứng.</p>
+
+<details><summary><span class="qtag">tổng quan</span>Trình bày pipeline hệ thống của em từ lúc có khung hình đến lúc ra tên người?</summary>
+<div class="a"><p>Khung webcam được thu nhỏ về 480 px, nén JPEG gửi lên backend. Backend chạy 4 khâu:
+<b>YuNet</b> phát hiện mọi khuôn mặt (khung bao + 5 điểm mốc) → <b>alignCrop</b> dùng similarity transform
+đưa mặt về chuẩn 112×112 → <b>SFace</b> trích embedding 128 chiều, chuẩn hoá L2 →
+<b>so khớp cosine</b> với mọi mẫu đã đăng ký, lấy max; nếu s* ≥ 0,363 gán tên (kèm tự ghi điểm danh
+nếu quá 60 s), ngược lại trả “người lạ”. Kết quả JSON gửi về, trình duyệt vẽ khung + tên + độ tin cậy lên canvas.</p></div></details>
+
+<details><summary><span class="qtag">phân loại</span>Bài toán của em là verification hay identification? Tập mở hay tập đóng?</summary>
+<div class="a"><p><b>Identification tập mở.</b> Verification là so 1-1 (“đây có phải anh A không?”);
+identification là tìm 1-trong-N. Tập mở nghĩa là chấp nhận người ngoài danh sách: nếu độ giống cao nhất
+vẫn dưới ngưỡng thì phải <b>từ chối</b> thay vì gán bừa người giống nhất — đó là lý do tồn tại ngưỡng τ.</p></div></details>
+
+<details><summary><span class="qtag">detector</span>Vì sao chọn YuNet mà không phải Haar Cascade, MTCNN hay RetinaFace?</summary>
+<div class="a"><p>Ràng buộc của em là <b>thời gian thực trên CPU</b> (không GPU rời). Haar nhanh nhưng kém
+với mặt nghiêng/ánh sáng phức tạp; MTCNN 3 mạng nối tầng chậm trên CPU; RetinaFace chính xác nhất nhưng nặng.
+YuNet ~76 nghìn tham số, 232 KB, dò 12,2 ms ở 480×360 trên máy em, <b>lại trả kèm 5 landmark</b> nên khỏi cần
+mô hình dò điểm mốc riêng — vừa khít yêu cầu.</p></div></details>
+
+<details><summary><span class="qtag">detector</span>NMS là gì, tham số 0,3 nghĩa là sao?</summary>
+<div class="a"><p>Non-Maximum Suppression — khử khung trùng. Mạng đề xuất nhiều khung quanh một mặt;
+NMS giữ khung điểm cao nhất rồi loại các khung có <b>IoU &gt; 0,3</b> với nó (IoU = diện tích giao / diện tích hợp),
+lặp đến hết. Kết quả mỗi mặt còn đúng một khung. Ngưỡng 0,3 càng thấp thì khử càng mạnh tay.</p></div></details>
+
+<details><summary><span class="qtag">alignment</span>Căn chỉnh làm gì? Bỏ đi có được không?</summary>
+<div class="a"><p>Dùng similarity transform (xoay + co giãn + tịnh tiến) đưa 5 điểm mốc về vị trí quy chuẩn
+trên ảnh 112×112, để hai ảnh cùng người ở hai tư thế cho đầu vào gần giống nhau. Bỏ thì hệ vẫn chạy nhưng
+embedding dao động mạnh vì <b>SFace được huấn luyện trên ảnh đã căn chỉnh</b> — nhận sót tăng rõ.</p></div></details>
+
+<details><summary><span class="qtag">embedding</span>Embedding là gì? Vì sao 128 chiều lại đại diện được một khuôn mặt?</summary>
+<div class="a"><p>Là véc-tơ đặc trưng mạng CNN học ra, sao cho cùng người thì gần nhau, khác người thì xa nhau.
+Mạng học được điều đó vì được huấn luyện trên hàng triệu ảnh với hàm mất mát ép cấu trúc đó (SFace: ràng buộc
+sigmoid trên siêu cầu). 128 chiều là <b>thiết kế đầu ra của mô hình</b> — đủ sức chứa hàng triệu danh tính mà
+vẫn so sánh nhanh (128 phép nhân–cộng/lần so).</p></div></details>
+
+<details><summary><span class="qtag">embedding</span>SFace khác gì FaceNet và ArcFace?</summary>
+<div class="a"><p>Cùng mục tiêu học embedding nhưng khác hàm mất mát. FaceNet dùng <b>triplet loss</b> —
+kéo cặp cùng người lại, đẩy cặp khác người ra, huấn luyện khó vì phải chọn bộ ba khéo. ArcFace dùng
+<b>lề góc cộng thêm</b> trên siêu cầu — tách lớp mạnh. SFace dùng <b>ràng buộc sigmoid hai phía</b> trên siêu cầu —
+mềm hơn, bền hơn khi dữ liệu huấn luyện có nhãn nhiễu. Em chọn SFace vì OpenCV phân phối sẵn ONNX nhẹ, chạy tốt CPU.</p></div></details>
+
+<details><summary><span class="qtag">so khớp</span>Vì sao dùng cosine mà không dùng khoảng cách Euclid?</summary>
+<div class="a"><p>Vì mô hình huấn luyện trên siêu cầu — chỉ <b>hướng</b> véc-tơ mang thông tin danh tính.
+Sau khi chuẩn hoá L2 thì cosine và Euclid tương đương về thứ hạng (d² = 2 − 2cos), nhưng cosine đi thẳng
+với cách mô hình được huấn luyện và ngưỡng 0,363 do tác giả công bố là ngưỡng cosine. Sau chuẩn hoá,
+cosine chỉ là một tích vô hướng — rất rẻ.</p></div></details>
+
+<details><summary><span class="qtag">ngưỡng</span>Ngưỡng 0,363 lấy đâu ra? Nếu thầy bảo em đổi thành 0,2 hoặc 0,6 thì chuyện gì xảy ra?</summary>
+<div class="a"><p>Là ngưỡng do nhóm tác giả SFace khuyến nghị kèm mô hình trong OpenCV Zoo (rút từ thực nghiệm
+trên tập đối sánh chuẩn). Hạ xuống 0,2 → nhận nhầm người lạ thành người quen tăng (False Accept);
+nâng lên 0,6 → chính chủ hay bị báo “người lạ” (False Reject). Với điểm danh, nhận nhầm nguy hiểm hơn bỏ sót
+nên em giữ ngưỡng khuyến nghị. Muốn chọn ngưỡng tối ưu bài bản thì phải đo đường FAR/FRR trên dữ liệu của mình
+và chọn theo điểm cân bằng — em nêu ở hướng phát triển.</p></div></details>
+
+<details><summary><span class="qtag">độ tin cậy</span>Con số “86%” hiện trên màn hình nghĩa là gì? Có phải xác suất không?</summary>
+<div class="a"><p><b>Không phải xác suất.</b> Là cosine s* quy đổi tuyến tính về thang 50–100% cho dễ đọc:
+c = 0,5 + 0,5·(s*−τ)/(1−τ). Vượt ngưỡng thì tối thiểu 50%, giống tuyệt đối là 100%. Quy đổi chỉ phục vụ
+hiển thị, quyết định vẫn nằm ở phép so s* với τ.</p></div></details>
+
+<details><summary><span class="qtag">dữ liệu</span>Vì sao phải đăng ký 3–5 mẫu? 1 mẫu không đủ à?</summary>
+<div class="a"><p>Một mẫu chỉ ghi được một tư thế/biểu cảm/ánh sáng. Khi so khớp em lấy <b>max theo mọi mẫu</b>,
+nên nhiều mẫu ở các góc khác nhau giúp bao phủ biến thiên — chỉ cần khớp tốt với một mẫu là nhận được.
+Thực tế 1 mẫu vẫn chạy nhưng hay sót khi người quay nghiêng hoặc đổi biểu cảm.</p></div></details>
+
+<details><summary><span class="qtag">hiệu năng</span>Hệ của em đạt bao nhiêu FPS? Yếu tố nào quyết định?</summary>
+<div class="a"><p>Khoảng <b>25 FPS với 1 khuôn mặt</b> trên Ryzen 5 4600H không GPU. Tổng thời gian ≈ 26 + 13,6·k ms
+(k = số mặt): 26 ms là nén + truyền + giải mã + dò YuNet; 13,6 ms embedding mỗi mặt. Ba quyết định giữ được tốc độ:
+thu nhỏ khung về 480 px (dò to gấp 5 lần diện tích thì chậm ~7 lần), tự điều tốc chống dồn ứ, và so khớp véc-tơ hoá
+NumPy (50 người chỉ 1,64 ms).</p></div></details>
+
+<details><summary><span class="qtag">hiệu năng</span>Nếu 1.000 người đăng ký thì hệ còn chạy nổi không? Nghẽn ở đâu?</summary>
+<div class="a"><p>So khớp tuyến tính: 50 người (200 mẫu) tốn 1,64 ms → 1.000 người (~4.000 mẫu) ngoại suy ~33 ms —
+bắt đầu ăn vào ngân sách khung hình nhưng vẫn chạy được. Nghẽn thật sự khi lên hàng chục nghìn người, lúc đó cần
+chỉ mục gần đúng (FAISS/HNSW) và chuyển JSON sang CSDL thật. Điểm hay để nói: <b>khâu học sâu không đổi theo N</b>,
+chỉ khâu so khớp tăng — và nó là khâu rẻ nhất.</p></div></details>
+
+<details><summary><span class="qtag">bảo mật</span>Em giơ ảnh chân dung trước camera thì hệ có nhận không? Chống thế nào?</summary>
+<div class="a"><p><b>Có nhận — em nói thẳng đây là hạn chế đã ghi trong báo cáo.</b> Hệ chỉ nhận diện 2D, không có
+anti-spoofing. Hướng khắc phục: (1) mô hình liveness detection chuyên dụng (phân biệt da thật/ảnh in/màn hình);
+(2) yêu cầu cử động ngẫu nhiên (chớp mắt, quay đầu); (3) camera có cảm biến chiều sâu. Trung thực về giới hạn
+tốt hơn là chống chế.</p></div></details>
+
+<details><summary><span class="qtag">bảo mật</span>Dữ liệu khuôn mặt của người dùng được bảo vệ ra sao?</summary>
+<div class="a"><p>Ba ý: (1) mọi xử lý và lưu trữ nằm <b>trên máy cục bộ</b>, không gửi ảnh ra Internet;
+(2) hệ <b>không lưu ảnh gốc</b> cho việc so khớp — chỉ lưu embedding 128 số thực (không dựng ngược lại
+khuôn mặt một cách tầm thường) và một ảnh đại diện nhỏ để hiển thị; (3) người dùng xoá được toàn bộ hồ sơ
+của mình ngay trên trang Quản lý.</p></div></details>
+
+<details><summary><span class="qtag">kiến trúc</span>Vì sao em tách backend Python riêng mà không nhận diện luôn trong trình duyệt?</summary>
+<div class="a"><p>Em từng làm bản chạy trong trình duyệt (face-api.js) rồi chuyển sang Python vì:
+(1) hệ sinh thái thị giác máy tính của Python mạnh và được bảo trì (face-api.js đã ngừng phát triển);
+(2) tách thuật toán khỏi giao diện — thay mô hình không đụng UI; (3) tốc độ không phụ thuộc máy khách,
+dễ đo đạc, dễ viết kịch bản thực nghiệm; (4) trình duyệt không phải tải 39 MB mô hình.</p></div></details>
+
+<details><summary><span class="qtag">kiến trúc</span>Điểm danh chống ghi trùng bằng cách nào? Vì sao ghi file kiểu “nguyên tử”?</summary>
+<div class="a"><p>Cooldown 60 s theo từng người, giữ trong RAM: trong 60 s kể từ lần ghi gần nhất, các lần
+nhận diện tiếp của cùng người không tạo bản ghi mới (không có nó thì 25 FPS tạo 1.500 dòng/phút).
+Ghi nguyên tử = ghi ra file tạm rồi đổi tên đè — nếu tiến trình bị ngắt giữa chừng thì file cũ còn nguyên,
+không bao giờ có file JSON hỏng dở dang.</p></div></details>
+
+<details><summary><span class="qtag">thực nghiệm</span>Em đo hiệu năng bằng phương pháp nào để số liệu đáng tin?</summary>
+<div class="a"><p>Ba nguyên tắc: (1) <b>warm-up</b> một lần trước khi đo để loại chi phí khởi tạo/nạp cache;
+(2) lặp 30–40 lần lấy <b>trung bình</b>, dùng đồng hồ hiệu năng cao perf_counter; (3) đo đầu-cuối
+<b>từ phía client</b> để bao gồm cả nén JPEG, truyền và giải mã — đúng cái người dùng phải chờ,
+chứ không chỉ đo mỗi thời gian suy luận.</p></div></details>
+
+<details><summary><span class="qtag">thực nghiệm</span>Độ chính xác nhận diện của em là bao nhiêu phần trăm?</summary>
+<div class="a"><p>Trả lời trung thực: <b>em chưa đo định lượng được</b> — muốn con số có ý nghĩa thống kê cần
+vài chục người với quy trình thu thập có kiểm soát, vượt phạm vi bài tập. Em có: số công bố của tác giả SFace
+(&gt;99% trên LFW — bộ dữ liệu chuẩn), kết quả kiểm thử chức năng 9/9 kịch bản đạt, và quan sát định tính:
+nhận ổn định góc thẳng/nghiêng nhẹ đủ sáng; khó khi nghiêng &gt;45°, ngược sáng, khẩu trang — khi đó hệ
+<b>từ chối an toàn</b> (báo người lạ) đúng thiết kế tập mở. Việc xây bộ đo là hướng phát triển số 1 của em.</p></div></details>
+
+<details><summary><span class="qtag">mở rộng</span>Nếu cho thêm 2 tuần, em sẽ cải tiến gì trước tiên và vì sao?</summary>
+<div class="a"><p>Thứ tự ưu tiên: (1) <b>bộ dữ liệu đánh giá</b> — không đo được thì không cải tiến có căn cứ được;
+(2) <b>liveness detection</b> — vá điểm yếu an ninh lớn nhất; (3) chuyển JSON → SQLite khi cần đa người dùng;
+(4) thử ArcFace/InsightFace nếu có GPU. Nói theo thứ tự này thể hiện tư duy: đo lường trước, tối ưu sau.</p></div></details>
+
+<details><summary><span class="qtag">bẫy</span>“Mô hình của em huấn luyện trên dữ liệu nào?” — câu bẫy đấy!</summary>
+<div class="a"><p><b>Em không huấn luyện mô hình nào cả</b> — và nói rõ điều đó. YuNet và SFace là mô hình
+tiền huấn luyện (pre-trained) do tác giả công bố, em dùng ở chế độ suy luận. Đóng góp của em là
+<b>kỹ thuật hệ thống</b>: ghép 4 khâu thành pipeline hoàn chỉnh, thiết kế tập mở với ngưỡng, cơ chế realtime
+tự điều tốc, điểm danh chống trùng, và đo đạc định lượng trên phần cứng thực. Nhận nhầm vơ công huấn luyện
+mô hình là mất điểm nặng nhất ở vấn đáp.</p></div></details>
+
+<!-- ═══════════ 10. THUẬT NGỮ ═══════════ -->
+<h2 id="s10"><span class="no">10</span>Thuật ngữ tra nhanh</h2>
+<div class="card">
+  <table>
+    <tr><th>Thuật ngữ</th><th>Giải nghĩa một câu</th></tr>
+    <tr><td><b>Open-set identification</b></td><td>tìm 1-trong-N nhưng chấp nhận “không phải ai cả”</td></tr>
+    <tr><td><b>Landmark</b></td><td>điểm mốc trên mặt (2 mắt, mũi, 2 khóe miệng) dùng để căn chỉnh</td></tr>
+    <tr><td><b>Similarity transform</b></td><td>xoay + co giãn + tịnh tiến (giữ nguyên hình dạng)</td></tr>
+    <tr><td><b>Embedding</b></td><td>véc-tơ đặc trưng đại diện danh tính, cùng người thì gần nhau</td></tr>
+    <tr><td><b>Chuẩn hoá L2</b></td><td>chia véc-tơ cho độ dài của nó → độ dài 1, nằm trên mặt cầu đơn vị</td></tr>
+    <tr><td><b>Cosine similarity</b></td><td>độ giống theo góc giữa 2 véc-tơ; sau chuẩn hoá = tích vô hướng</td></tr>
+    <tr><td><b>NMS / IoU</b></td><td>khử khung trùng / tỷ lệ giao-trên-hợp giữa 2 khung</td></tr>
+    <tr><td><b>FAR / FRR</b></td><td>tỷ lệ nhận nhầm người lạ / tỷ lệ từ chối nhầm chính chủ</td></tr>
+    <tr><td><b>Backpressure</b></td><td>chống dồn ứ: chỉ gửi việc mới khi việc cũ xong</td></tr>
+    <tr><td><b>Anti-spoofing / liveness</b></td><td>chống giả mạo bằng ảnh in/màn hình; kiểm tra “người sống”</td></tr>
+    <tr><td><b>ONNX</b></td><td>định dạng trao đổi mô hình học sâu giữa các framework</td></tr>
+    <tr><td><b>Pre-trained</b></td><td>mô hình đã được tác giả huấn luyện sẵn, mình chỉ dùng suy luận</td></tr>
+  </table>
+</div>
+
+<div class="tip"><b>Chiến thuật vấn đáp:</b> câu nào biết → trả lời theo khung
+<em>“vấn đề → giải pháp → đánh đổi”</em>; câu nào không chắc → nói thật phần mình biết và phần chưa làm,
+đừng bịa số liệu. Ba thứ tuyệt đối phải thuộc: <b>4 khâu pipeline</b>, <b>ngưỡng 0,363 và ý nghĩa</b>,
+<b>~25 FPS và vì sao đạt được</b>.</div>
+
+<footer>Tài liệu ôn tập vấn đáp · Đề tài nhận diện khuôn mặt &amp; điểm danh — số liệu đo thật trên máy thực nghiệm (Ryzen 5 4600H, CPU-only) · In được (Ctrl+P sẽ tự chuyển nền sáng)</footer>
+
+</div>
+</body>
+</html>
