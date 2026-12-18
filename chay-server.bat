@@ -92,6 +92,8 @@ ping -n 2 127.0.0.1 >nul
 goto :wait_loop
 
 :ready
+rem deploy.bat goi file nay voi tham so nay de tu lo phan con lai
+if /i "%~1"=="khong-mo-web" exit /b 0
 echo.
 echo  XONG!
 echo    Trang quan tri : %WEB_URL%

@@ -30,6 +30,11 @@ Backend Python (FastAPI, port 8000)                  ← backend/main.py
    └─ Lưu trữ   : backend/data/*.json + snapshots/ (ảnh lúc chấm công)
 ```
 
+## Chạy nhanh trên Windows
+
+- Bấm đúp `chay-server.bat`: bật backend và giao diện, mở http://localhost:3200.
+- Bấm đúp `deploy.bat`: như trên, kèm link HTTPS công khai qua Cloudflare Tunnel (cần cài `cloudflared`). Link được chép sẵn, đổi mỗi lần chạy và tắt khi đóng cửa sổ.
+
 ## Chạy app (2 cửa sổ terminal)
 
 ```bash
