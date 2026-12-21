@@ -29,7 +29,7 @@ export default function UsersCard() {
     setBulkBusy(true);
     try {
       const r = await createEmployeeAccounts();
-      toast.push("ok", r.created.length ? `Đã tạo ${r.created.length} tài khoản nhân viên (tên = mã NV, mật khẩu ${r.defaultPassword}, buộc đổi khi đăng nhập)` : "Mọi nhân viên đang làm đều đã có tài khoản");
+      toast.push("ok", r.created.length ? `Đã tạo ${r.created.length} tài khoản nhân viên (tên = mã NV, mật khẩu ${r.defaultPassword})` : "Mọi nhân viên đang làm đều đã có tài khoản");
     } catch (e) {
       toast.push("err", e instanceof Error ? e.message : String(e));
     } finally {

@@ -34,7 +34,10 @@ SESSION_TTL_S = 7 * 24 * 3600
 ROLES = ("admin", "hr", "manager", "employee")
 ROLE_LABEL = {"admin": "Quản trị hệ thống", "hr": "Nhân sự", "manager": "Trưởng phòng", "employee": "Nhân viên"}
 
-DEFAULT_ADMIN = {"username": "admin", "password": "admin123", "name": "Quản trị viên"}
+# Bản demo: mật khẩu mặc định đơn giản và không bắt đổi khi đăng nhập lần đầu.
+DEFAULT_PASSWORD = "123456"
+DEFAULT_ADMIN = {"username": "admin", "password": DEFAULT_PASSWORD, "name": "Quản trị viên"}
+_LEGACY_ADMIN_PASSWORD = "admin123"
 
 _lock = threading.Lock()
 
@@ -128,6 +131,7 @@ def ensure_default_admin() -> bool:
     with _lock:
         users = load_users()
         if users:
+            _drop_forced_change(users)
             return False
         users.append(
             {
@@ -138,13 +142,43 @@ def ensure_default_admin() -> bool:
                 "role": "admin",
                 "employeeId": None,
                 "active": True,
-                "mustChangePassword": True,
+                "mustChangePassword": False,
                 "createdAt": _now_ms(),
                 "lastLoginAt": None,
             }
         )
         save_users(users)
         return True
+
+
+def _drop_forced_change(users: list[dict]) -> None:
+    """Dữ liệu tạo từ bản cũ: bỏ cờ bắt đổi mật khẩu. Admin chưa từng đổi mật khẩu
+    (vẫn là admin123 của bản cũ) được chuyển sang mật khẩu demo mới."""
+    changed = False
+    for u in users:
+        if not u.get("mustChangePassword"):
+            continue
+        if u["username"] == DEFAULT_ADMIN["username"] and verify_password(_LEGACY_ADMIN_PASSWORD, u["passwordHash"]):
+            u["passwordHash"] = hash_password(DEFAULT_PASSWORD)
+        u["mustChangePassword"] = False
+        changed = True
+    if changed:
+        save_users(users)
+
+
+_default_check: dict[str, bool] = {}
+
+
+def admin_uses_default_password() -> bool:
+    """Admin còn dùng mật khẩu mặc định? Nhớ kết quả theo mã băm vì /api/health gọi liên tục."""
+    u = find_user(DEFAULT_ADMIN["username"])
+    if not u:
+        return False
+    h = u["passwordHash"]
+    if h not in _default_check:
+        _default_check.clear()
+        _default_check[h] = verify_password(DEFAULT_PASSWORD, h)
+    return _default_check[h]
 
 
 def find_user(username: str) -> dict | None:

@@ -144,7 +144,7 @@ export default function LoginView() {
 
             {health.data?.setupHint && (
               <div className="mt-5 rounded-xl border border-warn/30 bg-warn-soft px-3.5 py-3 text-[12.5px] text-ink">
-                <b>Thiết lập lần đầu:</b> tài khoản quản trị mặc định <code className="num">admin</code> / <code className="num">admin123</code>. Hệ thống sẽ yêu cầu đổi mật khẩu ngay sau khi đăng nhập.
+                <b>Tài khoản demo:</b> quản trị <code className="num">admin</code> / <code className="num">123456</code>. Có thể đổi mật khẩu sau trong menu tài khoản.
               </div>
             )}
           </div>

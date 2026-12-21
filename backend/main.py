@@ -373,7 +373,7 @@ with _data_lock:
     _migrate_legacy()
     _load_settings()
 if auth.ensure_default_admin():
-    print(f"[thong tin] Da tao tai khoan quan tri mac dinh: {auth.DEFAULT_ADMIN['username']} / {auth.DEFAULT_ADMIN['password']} — hay doi mat khau ngay.")
+    print(f"[thong tin] Da tao tai khoan quan tri mac dinh: {auth.DEFAULT_ADMIN['username']} / {auth.DEFAULT_ADMIN['password']}")
 
 
 # ═══════════════════════════════════════════════════════════════
@@ -880,8 +880,8 @@ def health():
         "antiSpoofAvailable": ANTISPOOF_AVAILABLE,
         "company": settings["company"],
         "serverTime": _now_ms(),
-        # còn tài khoản admin mặc định chưa đổi mật khẩu → trang đăng nhập hiển thị gợi ý
-        "setupHint": bool((u := auth.find_user(auth.DEFAULT_ADMIN["username"])) and u.get("mustChangePassword")),
+        # admin còn mật khẩu mặc định → trang đăng nhập hiện gợi ý tài khoản demo
+        "setupHint": auth.admin_uses_default_password(),
     }
 
 
@@ -2121,7 +2121,7 @@ def create_user(body: UserIn, user: dict = Depends(auth.require("admin"))):
         "role": body.role,
         "employeeId": body.employeeId,
         "active": True,
-        "mustChangePassword": True,
+        "mustChangePassword": False,
         "createdAt": _now_ms(),
         "lastLoginAt": None,
     }
@@ -2133,7 +2133,7 @@ def create_user(body: UserIn, user: dict = Depends(auth.require("admin"))):
 
 @app.post("/api/users/bulk-employees", status_code=201)
 def create_employee_accounts(user: dict = Depends(auth.require("admin"))):
-    """Tạo tài khoản 'Nhân viên' cho mọi nhân viên đang làm chưa có tài khoản (user = mã NV, mật khẩu = 123456, buộc đổi)."""
+    """Tạo tài khoản 'Nhân viên' cho mọi nhân viên đang làm chưa có tài khoản (user = mã NV, mật khẩu = 123456)."""
     with _data_lock:
         emps = [e for e in _load_employees() if e.get("active", True)]
     users = auth.load_users()
@@ -2147,14 +2147,14 @@ def create_employee_accounts(user: dict = Depends(auth.require("admin"))):
         if uname in taken:
             uname = f"{uname}-{e['id'][:4]}"
         users.append({
-            "id": _new_id(), "username": uname, "name": e["name"], "passwordHash": auth.hash_password("123456"),
-            "role": "employee", "employeeId": e["id"], "active": True, "mustChangePassword": True, "createdAt": _now_ms(), "lastLoginAt": None,
+            "id": _new_id(), "username": uname, "name": e["name"], "passwordHash": auth.hash_password(auth.DEFAULT_PASSWORD),
+            "role": "employee", "employeeId": e["id"], "active": True, "mustChangePassword": False, "createdAt": _now_ms(), "lastLoginAt": None,
         })
         taken.add(uname)
         created.append({"username": uname, "name": e["name"], "code": e["code"]})
     auth.save_users(users)
     _audit(user, "user.bulk", "", {"created": len(created)})
-    return {"created": created, "defaultPassword": "123456"}
+    return {"created": created, "defaultPassword": auth.DEFAULT_PASSWORD}
 
 
 @app.patch("/api/users/{uid}")
@@ -2171,7 +2171,7 @@ def patch_user(uid: str, body: UserPatch, user: dict = Depends(auth.require("adm
         raise HTTPException(400, "Không thể tự khoá tài khoản của mình")
     if "password" in data and data["password"]:
         target["passwordHash"] = auth.hash_password(data.pop("password"))
-        target["mustChangePassword"] = True
+        target["mustChangePassword"] = False
         auth.destroy_user_sessions(uid)
     elif "password" in data:
         data.pop("password")

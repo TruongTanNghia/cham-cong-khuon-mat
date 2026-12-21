@@ -52,7 +52,7 @@ Mở **http://localhost:3000** (Chrome/Edge). Trang kiosk cần quyền camera.
 
 ## Đăng nhập & phân quyền
 
-Lần chạy đầu hệ thống tạo tài khoản **admin / admin123** và bắt buộc đổi mật khẩu khi đăng nhập. Kiosk tại cổng **không cần đăng nhập**.
+Lần chạy đầu hệ thống tạo tài khoản **admin / 123456**, không bắt đổi mật khẩu (bản demo). Dữ liệu cũ còn admin / admin123 chưa đổi sẽ tự chuyển sang 123456. Kiosk tại cổng **không cần đăng nhập**.
 
 | Vai trò | Được làm gì |
 |---|---|
@@ -61,7 +61,7 @@ Lần chạy đầu hệ thống tạo tài khoản **admin / admin123** và b�
 | **Trưởng phòng** (manager) | Xem tổng quan / nhân viên / bảng công / nhật ký của **phòng mình**, duyệt đơn của nhân viên trong phòng (không tự duyệt đơn của mình) |
 | **Nhân viên** (employee) | Cổng cá nhân *Của tôi*: bảng công tháng, lịch sử chấm công, gửi & rút đơn |
 
-Tạo tài khoản cho toàn bộ nhân viên bằng một nút ở **Cài đặt → Tài khoản & phân quyền** (tên đăng nhập = mã NV, mật khẩu `123456`, buộc đổi lần đầu). Mọi thao tác quan trọng được ghi vào **Nhật ký hệ thống** (ai, làm gì, lúc nào).
+Tạo tài khoản cho toàn bộ nhân viên bằng một nút ở **Cài đặt → Tài khoản & phân quyền** (tên đăng nhập = mã NV, mật khẩu `123456`). Mọi thao tác quan trọng được ghi vào **Nhật ký hệ thống** (ai, làm gì, lúc nào).
 
 ## Chốt công tháng
 
