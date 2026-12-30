@@ -210,7 +210,7 @@ def build_timesheet_xlsx(ts: dict, company: dict, locked: bool, exported_by: str
         ws.column_dimensions[get_column_letter(len(fixed) + 1 + d)].width = 3.6
     for k in range(len(sums)):
         ws.column_dimensions[get_column_letter(len(fixed) + nd + 1 + k)].width = 8
-    ws.freeze_panes = ws.cell(row=hr2 + 1, column=len(fixed) + 1)
+    ws.freeze_panes = f"{get_column_letter(len(fixed) + 1)}{hr2 + 1}"  # địa chỉ dạng chữ: tránh lỗi khi ô là ô gộp (bảng trống)
     ws.sheet_view.zoomScale = 90
     ws.page_setup.orientation = "landscape"
     ws.page_setup.fitToWidth = 1
