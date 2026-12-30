@@ -5,7 +5,7 @@ tiêu đề đơn vị, bảng chấm công nhân viên × ngày, tổng hợp, 
 
 from __future__ import annotations
 
-from datetime import datetime
+from vntime import datetime  # giờ Việt Nam, kể cả khi máy chủ chạy UTC
 from io import BytesIO
 
 from openpyxl import Workbook

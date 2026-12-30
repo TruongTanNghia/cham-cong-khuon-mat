@@ -7,7 +7,8 @@ Toàn bộ logic nghiệp vụ + nhận diện chạy ở đây bằng Python:
   - So khớp        : cosine similarity, ngưỡng 0.363 (chuẩn của SFace)
   - Nghiệp vụ      : nhân viên · ca làm việc · sự kiện vào/ra · bảng công
                      · đơn từ (nghỉ phép / bổ sung công / giải trình)
-  - Lưu trữ        : JSON trong backend/data/ (100% local)
+  - Lưu trữ        : store.py — JSON trong backend/data/ khi chạy trên máy,
+                     Postgres khi có DATABASE_URL (Vercel)
 
 Chạy:  python -m uvicorn main:app --app-dir backend --port 8000
 """
@@ -19,7 +20,7 @@ import json
 import threading
 import time
 import uuid
-from datetime import date, datetime, timedelta
+from datetime import date, timedelta
 from pathlib import Path
 from typing import Any, Literal
 
@@ -27,27 +28,26 @@ import cv2
 import numpy as np
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, Request, Response, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.staticfiles import StaticFiles
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
 import auth
+import store
 from export_xlsx import build_timesheet_xlsx
+from vntime import datetime  # giờ Việt Nam, kể cả khi máy chủ chạy UTC (Vercel)
 
 BASE_DIR = Path(__file__).resolve().parent
 MODEL_DIR = BASE_DIR / "models"
-DATA_DIR = BASE_DIR / "data"
-SNAP_DIR = DATA_DIR / "snapshots"
+DATA_DIR = store.DATA_DIR
 
-ALERT_DIR = DATA_DIR / "alerts"
-BRAND_DIR = DATA_DIR / "branding"
-
-EMPLOYEES_FILE = DATA_DIR / "employees.json"
-EVENTS_FILE = DATA_DIR / "events.json"
-REQUESTS_FILE = DATA_DIR / "requests.json"
-SETTINGS_FILE = DATA_DIR / "settings.json"
-ALERTS_FILE = DATA_DIR / "alerts.json"
-LOCKS_FILE = DATA_DIR / "locks.json"  # các tháng đã chốt công
-AUDIT_FILE = DATA_DIR / "audit.json"  # nhật ký thao tác hệ thống
+# tên tài liệu trong store (chạy trên máy: backend/data/<tên>.json)
+EMPLOYEES_FILE = "employees"
+EVENTS_FILE = "events"
+REQUESTS_FILE = "requests"
+SETTINGS_FILE = "settings"
+ALERTS_FILE = "alerts"
+LOCKS_FILE = "locks"  # các tháng đã chốt công
+AUDIT_FILE = "audit"  # nhật ký thao tác hệ thống
 # dữ liệu phiên bản cũ (điểm danh) — tự chuyển đổi lần đầu
 LEGACY_PEOPLE_FILE = DATA_DIR / "people.json"
 LEGACY_LOGS_FILE = DATA_DIR / "logs.json"
@@ -69,10 +69,9 @@ SNAP_SIZE = 128
 BLUR_MIN_VAR = 28.0  # phương sai Laplacian trên vùng mặt 128px
 DARK_MIN_MEAN = 45.0  # độ sáng trung bình (0..255) vùng mặt
 
-DATA_DIR.mkdir(parents=True, exist_ok=True)
-SNAP_DIR.mkdir(parents=True, exist_ok=True)
-ALERT_DIR.mkdir(parents=True, exist_ok=True)
-BRAND_DIR.mkdir(parents=True, exist_ok=True)
+if not store.USE_DB:
+    for _d in (DATA_DIR, *(DATA_DIR / k for k in store.BLOB_KINDS)):
+        _d.mkdir(parents=True, exist_ok=True)
 
 app = FastAPI(title="DIEM MAT · Cham cong backend")
 app.add_middleware(
@@ -81,15 +80,12 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
-app.mount("/snapshots", StaticFiles(directory=str(SNAP_DIR)), name="snapshots")
-app.mount("/alerts", StaticFiles(directory=str(ALERT_DIR)), name="alerts")
-app.mount("/branding", StaticFiles(directory=str(BRAND_DIR)), name="branding")
 
 _infer_lock = threading.Lock()
-_data_lock = threading.Lock()
-_alert_lock = threading.Lock()
-_audit_lock = threading.Lock()
+_alert_lock = threading.Lock()  # chỉ giới hạn tần suất ghi cảnh báo trong một bản backend
 _last_alert_ms = 0
+# Mọi vùng đọc-sửa-ghi dữ liệu dùng store.lock(): khoá luồng khi chạy trên máy,
+# giao dịch + khoá advisory khi chạy Postgres (nhiều bản backend song song trên Vercel).
 
 _detector = cv2.FaceDetectorYN.create(
     str(DETECTOR_MODEL), "", (320, 320), score_threshold=0.6, nms_threshold=0.3
@@ -110,21 +106,43 @@ except Exception as _e:  # pragma: no cover
 
 
 # ═══════════════════════════════════════════════════════════════
-# Lưu trữ JSON
+# Lưu trữ (xem store.py)
 # ═══════════════════════════════════════════════════════════════
 
 
-def _read_json(path: Path, fallback: Any) -> Any:
-    try:
-        return json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return fallback
+def _read_json(name: str, fallback: Any) -> Any:
+    return store.read(name, fallback)
 
 
-def _write_json(path: Path, value: Any) -> None:
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(value, ensure_ascii=False), encoding="utf-8")
-    tmp.replace(path)
+def _write_json(name: str, value: Any) -> None:
+    store.write(name, value)
+
+
+def _serve_blob(kind: str, name: str) -> Response:
+    """Ảnh chụp chấm công / ảnh cảnh báo / logo. Tên do backend sinh ngẫu nhiên nên không đổi nội dung."""
+    found = store.blob_get(kind, name)
+    if found is None:
+        raise HTTPException(404, "Không tìm thấy ảnh")
+    data, ctype = found
+    headers = {"Cache-Control": "private, max-age=86400", "X-Content-Type-Options": "nosniff"}
+    if ctype == "image/svg+xml":  # SVG tải lên không được chạy script
+        headers["Content-Security-Policy"] = "default-src 'none'; style-src 'unsafe-inline'; sandbox"
+    return Response(content=data, media_type=ctype, headers=headers)
+
+
+@app.get("/snapshots/{name}")
+def get_snapshot(name: str):
+    return _serve_blob("snapshots", name)
+
+
+@app.get("/alerts/{name}")
+def get_alert_image(name: str):
+    return _serve_blob("alerts", name)
+
+
+@app.get("/branding/{name}")
+def get_branding(name: str):
+    return _serve_blob("branding", name)
 
 
 def _new_id() -> str:
@@ -273,7 +291,7 @@ def _audit(user: dict | None, action: str, target: str = "", detail: Any = None)
         "target": target,
         "detail": detail,
     }
-    with _audit_lock:
+    with store.lock():
         logs = [entry] + _load_audit()
         _write_json(AUDIT_FILE, logs[:MAX_AUDIT])
 
@@ -321,11 +339,14 @@ def _scoped_department(user: dict, department: str | None, emps: list[dict]) -> 
 
 
 def _migrate_legacy() -> None:
-    """people.json / logs.json (bản điểm danh cũ) → employees.json / events.json."""
-    if EMPLOYEES_FILE.exists() or not LEGACY_PEOPLE_FILE.exists():
+    """people.json / logs.json (bản điểm danh cũ) → employees.json / events.json (chỉ khi chạy trên máy)."""
+    if store.USE_DB or store.exists(EMPLOYEES_FILE) or not LEGACY_PEOPLE_FILE.exists():
         return
     settings = _load_settings()
-    people = _read_json(LEGACY_PEOPLE_FILE, [])
+    try:
+        people = json.loads(LEGACY_PEOPLE_FILE.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        people = []
     employees = []
     for i, p in enumerate(people, start=1):
         employees.append(
@@ -348,8 +369,11 @@ def _migrate_legacy() -> None:
             }
         )
     _write_json(EMPLOYEES_FILE, employees)
-    if not EVENTS_FILE.exists():
-        logs = _read_json(LEGACY_LOGS_FILE, [])
+    if not store.exists(EVENTS_FILE):
+        try:
+            logs = json.loads(LEGACY_LOGS_FILE.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            logs = []
         events = [
             {
                 "id": l["id"],
@@ -369,7 +393,7 @@ def _migrate_legacy() -> None:
         LEGACY_LOGS_FILE.rename(LEGACY_LOGS_FILE.with_suffix(".migrated.json"))
 
 
-with _data_lock:
+with store.lock():
     _migrate_legacy()
     _load_settings()
 if auth.ensure_default_admin():
@@ -701,19 +725,23 @@ def _face_crop(img: np.ndarray, face: dict, scale: float, pad_black: bool) -> np
     return crop
 
 
-def _save_face_jpg(img: np.ndarray, face: dict, path: Path) -> bool:
+def _save_face_jpg(img: np.ndarray, face: dict, kind: str, name: str) -> bool:
     try:
         crop = _face_crop(img, face, 1.4, pad_black=False)
         if crop is None:
             return False
-        cv2.imwrite(str(path), cv2.resize(crop, (SNAP_SIZE, SNAP_SIZE)), [cv2.IMWRITE_JPEG_QUALITY, 82])
+        ok, buf = cv2.imencode(".jpg", cv2.resize(crop, (SNAP_SIZE, SNAP_SIZE)), [cv2.IMWRITE_JPEG_QUALITY, 82])
+        if not ok:
+            return False
+        store.blob_put(kind, name, buf.tobytes(), "image/jpeg")
         return True
-    except Exception:
+    except Exception as e:
+        print(f"[canh bao] Khong luu duoc anh {kind}/{name}: {e}")
         return False
 
 
 def _save_snapshot(img: np.ndarray, face: dict, event_id: str) -> str | None:
-    return f"/snapshots/{event_id}.jpg" if _save_face_jpg(img, face, SNAP_DIR / f"{event_id}.jpg") else None
+    return f"/snapshots/{event_id}.jpg" if _save_face_jpg(img, face, "snapshots", f"{event_id}.jpg") else None
 
 
 # ── chất lượng khung hình & chống giả mạo ─────────────────────
@@ -776,7 +804,7 @@ def _log_alert(img: np.ndarray, face: dict, liveness: dict, emp: dict | None, co
             return
         _last_alert_ms = now
     alert_id = _new_id()
-    has_img = _save_face_jpg(img, face, ALERT_DIR / f"{alert_id}.jpg")
+    has_img = _save_face_jpg(img, face, "alerts", f"{alert_id}.jpg")
     entry = {
         "id": alert_id,
         "time": now,
@@ -787,7 +815,7 @@ def _log_alert(img: np.ndarray, face: dict, liveness: dict, emp: dict | None, co
         "confidence": round(confidence, 4) if emp else 0,
         "snapshot": f"/alerts/{alert_id}.jpg" if has_img else None,
     }
-    with _data_lock:
+    with store.lock():
         alerts = [entry] + _load_alerts()
         _write_json(ALERTS_FILE, alerts[:MAX_ALERTS])
 
@@ -869,7 +897,7 @@ class DecisionIn(BaseModel):
 
 @app.get("/api/health")
 def health():
-    with _data_lock:
+    with store.lock():
         emps = _load_employees()
         settings = _load_settings()
     return {
@@ -880,6 +908,7 @@ def health():
         "antiSpoofAvailable": ANTISPOOF_AVAILABLE,
         "company": settings["company"],
         "serverTime": _now_ms(),
+        "storage": "postgres" if store.USE_DB else "file",
         # admin còn mật khẩu mặc định → trang đăng nhập hiện gợi ý tài khoản demo
         "setupHint": auth.admin_uses_default_password(),
     }
@@ -887,13 +916,13 @@ def health():
 
 @app.get("/api/settings")
 def get_settings():
-    with _data_lock:
+    with store.lock():
         return _load_settings()
 
 
 @app.put("/api/settings")
 def put_settings(body: dict, user: dict = Depends(auth.require("admin", "hr"))):
-    with _data_lock:
+    with store.lock():
         cur = _load_settings()
         for k in ("company", "workDays", "holidays", "departments", "shifts", "defaultShiftId", "kiosk"):
             if k in body:
@@ -923,17 +952,14 @@ def upload_logo(image: UploadFile = File(...), user: dict = Depends(auth.require
     if len(data) > 2 * 1024 * 1024:
         raise HTTPException(400, "Logo tối đa 2MB")
     name = f"logo-{_new_id()}.{ext}"
-    (BRAND_DIR / name).write_bytes(data)
-    with _data_lock:
+    store.blob_put("branding", name, data, image.content_type or store.content_type_of(name))
+    with store.lock():
         cur = _load_settings()
         cur["company"]["logo"] = f"/branding/{name}"
         _write_json(SETTINGS_FILE, cur)
-    for p in BRAND_DIR.glob("logo-*"):
-        if p.name != name:
-            try:
-                p.unlink()
-            except OSError:
-                pass
+    for old in store.blob_names("branding"):
+        if old.startswith("logo-") and old != name:
+            store.blob_delete("branding", old)
     _audit(user, "settings.logo", name)
     return {"logo": f"/branding/{name}"}
 
@@ -945,7 +971,7 @@ def upload_logo(image: UploadFile = File(...), user: dict = Depends(auth.require
 
 @app.get("/api/employees")
 def list_employees(all: bool = Query(False, description="Gồm cả nhân viên đã nghỉ"), user: dict = Depends(auth.current_user)):
-    with _data_lock:
+    with store.lock():
         emps = _load_employees()
     emps = _scope_employees(user, emps)
     if not all:
@@ -958,7 +984,7 @@ def list_employees(all: bool = Query(False, description="Gồm cả nhân viên 
 def create_employee(body: EmployeeIn, user: dict = Depends(auth.require("admin", "hr"))):
     code = body.code.strip().upper()
     name = body.name.strip()
-    with _data_lock:
+    with store.lock():
         emps = _load_employees()
         if any(e["code"].upper() == code for e in emps):
             raise HTTPException(409, f"Mã nhân viên {code} đã tồn tại")
@@ -987,7 +1013,7 @@ def create_employee(body: EmployeeIn, user: dict = Depends(auth.require("admin",
 
 @app.get("/api/employees/next-code")
 def next_employee_code(user: dict = Depends(auth.require("admin", "hr"))):
-    with _data_lock:
+    with store.lock():
         emps = _load_employees()
     mx = 0
     for e in emps:
@@ -999,7 +1025,7 @@ def next_employee_code(user: dict = Depends(auth.require("admin", "hr"))):
 
 @app.get("/api/employees/{eid}")
 def get_employee(eid: str, month: str | None = None, user: dict = Depends(auth.current_user)):
-    with _data_lock:
+    with store.lock():
         emps = _load_employees()
         emp = next((e for e in emps if e["id"] == eid), None)
         if not emp:
@@ -1032,7 +1058,7 @@ def get_employee(eid: str, month: str | None = None, user: dict = Depends(auth.c
 
 @app.patch("/api/employees/{eid}")
 def patch_employee(eid: str, body: EmployeePatch, user: dict = Depends(auth.require("admin", "hr"))):
-    with _data_lock:
+    with store.lock():
         emps = _load_employees()
         emp = next((e for e in emps if e["id"] == eid), None)
         if not emp:
@@ -1055,7 +1081,7 @@ def patch_employee(eid: str, body: EmployeePatch, user: dict = Depends(auth.requ
 
 @app.post("/api/employees/{eid}/samples")
 def add_samples(eid: str, body: SamplesIn, user: dict = Depends(auth.require("admin", "hr"))):
-    with _data_lock:
+    with store.lock():
         emps = _load_employees()
         emp = next((e for e in emps if e["id"] == eid), None)
         if not emp:
@@ -1071,7 +1097,7 @@ def add_samples(eid: str, body: SamplesIn, user: dict = Depends(auth.require("ad
 
 @app.delete("/api/employees/{eid}/samples")
 def reset_samples(eid: str, user: dict = Depends(auth.require("admin", "hr"))):
-    with _data_lock:
+    with store.lock():
         emps = _load_employees()
         emp = next((e for e in emps if e["id"] == eid), None)
         if not emp:
@@ -1089,23 +1115,28 @@ def delete_employee(eid: str, purge: bool = False, user: dict = Depends(auth.req
     """Xoá nhân viên. purge=true xoá luôn lịch sử chấm công & đơn từ (chỉ admin)."""
     if purge and user["role"] != "admin":
         raise HTTPException(403, "Chỉ quản trị viên được xoá kèm lịch sử chấm công")
-    with _data_lock:
+    with store.lock():
         emps = _load_employees()
         target = next((e for e in emps if e["id"] == eid), None)
         if not target:
             raise HTTPException(404, "Không tìm thấy nhân viên")
         _write_json(EMPLOYEES_FILE, [e for e in emps if e["id"] != eid])
+        purged_snaps: list[str] = []
         if purge:
-            _write_json(EVENTS_FILE, [e for e in _load_events() if e["employeeId"] != eid])
+            events = _load_events()
+            purged_snaps = [f"{e['id']}.jpg" for e in events if e["employeeId"] == eid and e.get("snapshot")]
+            _write_json(EVENTS_FILE, [e for e in events if e["employeeId"] != eid])
             _write_json(REQUESTS_FILE, [r for r in _load_requests() if r["employeeId"] != eid])
-    # gỡ liên kết tài khoản
-    users = auth.load_users()
-    for u in users:
-        if u.get("employeeId") == eid:
-            u["employeeId"] = None
-            if u["role"] in ("employee", "manager"):
-                u["active"] = False
-    auth.save_users(users)
+        # gỡ liên kết tài khoản
+        users = auth.load_users()
+        for u in users:
+            if u.get("employeeId") == eid:
+                u["employeeId"] = None
+                if u["role"] in ("employee", "manager"):
+                    u["active"] = False
+        auth.save_users(users)
+    for snap in purged_snaps:
+        store.blob_delete("snapshots", snap)
     _audit(user, "employee.delete", f"{target['code']} · {target['name']}", {"purge": purge})
     return {"ok": True}
 
@@ -1131,7 +1162,7 @@ def analyze(image: UploadFile = File(...), user: dict = Depends(auth.require("ad
 def recognize(image: UploadFile = File(...), user: dict = Depends(auth.require("admin", "hr"))):
     """Dò và so khớp mọi khuôn mặt trong ảnh (không ghi công)."""
     _, faces = _analyze(image.file.read())
-    with _data_lock:
+    with store.lock():
         emps = [e for e in _load_employees() if e.get("active", True)]
     out = []
     for f in faces:
@@ -1169,7 +1200,7 @@ def _record_attendance(
     liveness: float | None = None,
     challenge: str | None = None,
 ) -> dict:
-    """Quy tắc ghi công tại kiosk (gọi trong _data_lock)."""
+    """Quy tắc ghi công tại kiosk (gọi trong store.lock())."""
     settings = _load_settings()
     kiosk = settings["kiosk"]
     events = _load_events()
@@ -1282,7 +1313,7 @@ def kiosk_recognize(
         mode = "auto"
     data = image.file.read()
     img, faces = _analyze(data)
-    with _data_lock:
+    with store.lock():
         emps_all = _load_employees()
         settings = _load_settings()
     kiosk = settings["kiosk"]
@@ -1360,7 +1391,7 @@ def kiosk_recognize(
     # 6. ghi công (tháng đã chốt thì không ghi)
     if _is_locked(datetime.now().strftime("%Y-%m")):
         return {"faces": boxes, "result": {"kind": "locked", "employee": _emp_brief(emp), "message": "Tháng này đã chốt công, kiosk tạm khoá. Vui lòng liên hệ Nhân sự."}}
-    with _data_lock:
+    with store.lock():
         result = _record_attendance(emp, mode, conf, "kiosk", img, face, live_score, challenge_name)
     return {"faces": boxes, "result": result}
 
@@ -1369,7 +1400,7 @@ def kiosk_recognize(
 def kiosk_recent(limit: int = Query(8, ge=1, le=30)):
     """Danh sách 'vừa chấm công' hôm nay cho màn hình kiosk (không cần đăng nhập, dữ liệu tối thiểu)."""
     today = _date_str(datetime.now())
-    with _data_lock:
+    with store.lock():
         events = _load_events()
         emps = {e["id"]: e for e in _load_employees()}
     out = []
@@ -1386,7 +1417,7 @@ def kiosk_recent(limit: int = Query(8, ge=1, le=30)):
 @app.post("/api/kiosk/confirm")
 def kiosk_confirm(body: KioskConfirmIn):
     """Người dùng xác nhận danh tính khi độ tin cậy thấp (sau khi đã qua các bước kiểm chứng)."""
-    with _data_lock:
+    with store.lock():
         emp = next((e for e in _load_employees() if e["id"] == body.employeeId), None)
         if not emp:
             raise HTTPException(404, "Không tìm thấy nhân viên")
@@ -1402,7 +1433,7 @@ def kiosk_confirm(body: KioskConfirmIn):
 
 @app.get("/api/alerts")
 def list_alerts(limit: int = Query(200, ge=1, le=2000), from_: str | None = Query(None, alias="from"), to: str | None = None, user: dict = Depends(auth.require("admin", "hr"))):
-    with _data_lock:
+    with store.lock():
         alerts = _load_alerts()
         emps = {e["id"]: e for e in _load_employees()}
     if from_:
@@ -1419,14 +1450,10 @@ def list_alerts(limit: int = Query(200, ge=1, le=2000), from_: str | None = Quer
 
 @app.delete("/api/alerts")
 def clear_alerts(user: dict = Depends(auth.require("admin", "hr"))):
-    with _data_lock:
+    with store.lock():
         _write_json(ALERTS_FILE, [])
     _audit(user, "alerts.clear")
-    for p in ALERT_DIR.glob("*.jpg"):
-        try:
-            p.unlink()
-        except OSError:
-            pass
+    store.blob_clear("alerts", ".jpg")
     return {"ok": True}
 
 
@@ -1445,7 +1472,7 @@ def list_events(
     limit: int = Query(500, ge=1, le=5000),
     user: dict = Depends(auth.current_user),
 ):
-    with _data_lock:
+    with store.lock():
         events = _load_events()
         all_emps = _load_employees()
     emps = {e["id"]: e for e in all_emps}
@@ -1474,7 +1501,7 @@ def list_events(
 @app.post("/api/events", status_code=201)
 def add_manual_event(body: ManualEventIn, user: dict = Depends(auth.require("admin", "hr"))):
     _assert_unlocked(_month_of_ms(body.time))
-    with _data_lock:
+    with store.lock():
         emp = next((e for e in _load_employees() if e["id"] == body.employeeId), None)
         if not emp:
             raise HTTPException(404, "Không tìm thấy nhân viên")
@@ -1500,7 +1527,7 @@ def add_manual_event(body: ManualEventIn, user: dict = Depends(auth.require("adm
 
 @app.delete("/api/events/{eid}")
 def delete_event(eid: str, user: dict = Depends(auth.require("admin", "hr"))):
-    with _data_lock:
+    with store.lock():
         events = _load_events()
         target = next((e for e in events if e["id"] == eid), None)
         if not target:
@@ -1509,23 +1536,16 @@ def delete_event(eid: str, user: dict = Depends(auth.require("admin", "hr"))):
         _write_json(EVENTS_FILE, [e for e in events if e["id"] != eid])
     _audit(user, "event.delete", target["employeeId"], {"type": target["type"], "time": target["time"]})
     if target.get("snapshot"):
-        try:
-            (SNAP_DIR / f"{eid}.jpg").unlink(missing_ok=True)
-        except OSError:
-            pass
+        store.blob_delete("snapshots", f"{eid}.jpg")
     return {"ok": True}
 
 
 @app.delete("/api/events")
 def clear_events(user: dict = Depends(auth.require("admin"))):
-    with _data_lock:
+    with store.lock():
         _write_json(EVENTS_FILE, [])
     _audit(user, "event.clear")
-    for p in SNAP_DIR.glob("*.jpg"):
-        try:
-            p.unlink()
-        except OSError:
-            pass
+    store.blob_clear("snapshots", ".jpg")
     return {"ok": True}
 
 
@@ -1588,7 +1608,7 @@ def _timesheet_data(month: str | None, department: str | None, all: bool, user: 
         ndays = calendar.monthrange(y, m)[1]
     except (ValueError, IndexError):
         raise HTTPException(400, "Tháng không hợp lệ, định dạng YYYY-MM")
-    with _data_lock:
+    with store.lock():
         emps = _load_employees()
         events = _load_events()
         requests = _load_requests()
@@ -1638,7 +1658,7 @@ def timesheet(month: str | None = None, department: str | None = None, all: bool
 def export_timesheet(month: str | None = None, department: str | None = None, all: bool = False, user: dict = Depends(auth.require("admin", "hr", "manager"))):
     """Bảng công tháng dạng Excel (tiêu đề đơn vị, màu trạng thái, tổng hợp, chữ ký)."""
     ts = _timesheet_data(month, department, all, user)
-    with _data_lock:
+    with store.lock():
         company = _load_settings()["company"]
     data = build_timesheet_xlsx(ts, company, ts["locked"], user.get("name") or user["username"])
     _audit(user, "export.timesheet", ts["month"], {"department": department, "rows": len(ts["rows"])})
@@ -1654,7 +1674,7 @@ def export_timesheet(month: str | None = None, department: str | None = None, al
 def timesheet_day(date_: str | None = Query(None, alias="date"), department: str | None = None, user: dict = Depends(auth.require("admin", "hr", "manager"))):
     now = datetime.now()
     d = _parse_date(date_) if date_ else now.date()
-    with _data_lock:
+    with store.lock():
         all_emps = _load_employees()
         events = _load_events()
         requests = _load_requests()
@@ -1677,7 +1697,7 @@ def timesheet_day(date_: str | None = Query(None, alias="date"), department: str
 def dashboard(user: dict = Depends(auth.require("admin", "hr", "manager"))):
     now = datetime.now()
     today = now.date()
-    with _data_lock:
+    with store.lock():
         all_emps = _load_employees()
         events = _load_events()
         requests = _load_requests()
@@ -1758,7 +1778,7 @@ def dashboard(user: dict = Depends(auth.require("admin", "hr", "manager"))):
     recent = [{**ev, "employee": _emp_brief(emp_map.get(ev["employeeId"]))} for ev in events[:12]]
     pending = [r for r in requests if r["status"] == "pending"]
     day_start = datetime.combine(today, datetime.min.time()).timestamp() * 1000
-    with _data_lock:
+    with store.lock():
         alerts_today = len([a for a in _load_alerts() if a["time"] >= day_start])
     return {
         "spoofAlertsToday": alerts_today,
@@ -1787,7 +1807,7 @@ def _request_public(r: dict, emp: dict | None) -> dict:
 
 @app.get("/api/requests")
 def list_requests(status: str | None = None, employeeId: str | None = None, user: dict = Depends(auth.current_user)):
-    with _data_lock:
+    with store.lock():
         reqs = _load_requests()
         all_emps = _load_employees()
     emps = {e["id"]: e for e in all_emps}
@@ -1806,7 +1826,7 @@ def list_requests(status: str | None = None, employeeId: str | None = None, user
 def create_request(body: RequestIn, user: dict = Depends(auth.current_user)):
     if user["role"] not in ("admin", "hr") and body.employeeId != user.get("employeeId"):
         raise HTTPException(403, "Bạn chỉ có thể tạo đơn cho chính mình")
-    with _data_lock:
+    with store.lock():
         emp = next((e for e in _load_employees() if e["id"] == body.employeeId), None)
         if not emp:
             raise HTTPException(404, "Không tìm thấy nhân viên")
@@ -1856,7 +1876,7 @@ def create_request(body: RequestIn, user: dict = Depends(auth.current_user)):
 @app.patch("/api/requests/{rid}")
 def decide_request(rid: str, body: DecisionIn, user: dict = Depends(auth.require("admin", "hr", "manager"))):
     """Duyệt / từ chối. Duyệt đơn bổ sung công sẽ tạo sự kiện vào/ra thủ công."""
-    with _data_lock:
+    with store.lock():
         reqs = _load_requests()
         r = next((x for x in reqs if x["id"] == rid), None)
         if not r:
@@ -1909,7 +1929,7 @@ def decide_request(rid: str, body: DecisionIn, user: dict = Depends(auth.require
 
 @app.delete("/api/requests/{rid}")
 def delete_request(rid: str, user: dict = Depends(auth.current_user)):
-    with _data_lock:
+    with store.lock():
         reqs = _load_requests()
         target = next((x for x in reqs if x["id"] == rid), None)
         if not target:
@@ -1930,8 +1950,8 @@ def delete_request(rid: str, user: dict = Depends(auth.current_user)):
 @app.get("/api/backup")
 def backup(user: dict = Depends(auth.require("admin"))):
     _audit(user, "backup.download")
-    with _data_lock:
-        return {
+    with store.lock():
+        payload = {
             "exportedAt": _now_ms(),
             "settings": _load_settings(),
             "employees": _load_employees(),
@@ -1939,6 +1959,22 @@ def backup(user: dict = Depends(auth.require("admin"))):
             "requests": _load_requests(),
             "alerts": _load_alerts(),
         }
+
+    # trả từng phần: bản sao lưu có thể lớn hơn giới hạn 4.5MB một phản hồi của Vercel
+    def chunks():
+        yield "{"
+        for i, (k, v) in enumerate(payload.items()):
+            yield ("," if i else "") + json.dumps(k) + ":"
+            if isinstance(v, list):
+                yield "["
+                for j, item in enumerate(v):
+                    yield ("," if j else "") + json.dumps(item, ensure_ascii=False)
+                yield "]"
+            else:
+                yield json.dumps(v, ensure_ascii=False)
+        yield "}"
+
+    return StreamingResponse(chunks(), media_type="application/json; charset=utf-8")
 
 
 # ═══════════════════════════════════════════════════════════════
@@ -1961,7 +1997,7 @@ def lock_month(body: LockIn, user: dict = Depends(auth.require("admin", "hr"))):
     """Chốt công: khoá mọi thay đổi dữ liệu của tháng (nhập tay, xoá, duyệt đơn, kiosk)."""
     if body.month > datetime.now().strftime("%Y-%m"):
         raise HTTPException(400, "Không thể chốt tháng trong tương lai")
-    with _data_lock:
+    with store.lock():
         locks = _load_locks()
         if any(l["month"] == body.month for l in locks):
             raise HTTPException(409, "Tháng này đã được chốt")
@@ -1977,7 +2013,7 @@ def lock_month(body: LockIn, user: dict = Depends(auth.require("admin", "hr"))):
 
 @app.delete("/api/locks/{month}")
 def unlock_month(month: str, user: dict = Depends(auth.require("admin"))):
-    with _data_lock:
+    with store.lock():
         locks = _load_locks()
         nxt = [l for l in locks if l["month"] != month]
         if len(nxt) == len(locks):
@@ -2037,7 +2073,7 @@ class UserPatch(BaseModel):
 
 
 def _me_payload(u: dict) -> dict:
-    with _data_lock:
+    with store.lock():
         emps = _load_employees()
     emp = _user_employee(u, emps)
     return {"user": auth.public_user(u), "employee": _emp_brief(emp), "department": emp.get("department") if emp else None}
@@ -2051,13 +2087,14 @@ def login(body: LoginIn, request: Request, response: Response):
         raise HTTPException(401, "Tên đăng nhập hoặc mật khẩu không đúng")
     if not u.get("active", True):
         raise HTTPException(403, "Tài khoản đã bị khoá. Liên hệ quản trị viên.")
-    token = auth.create_session(u["id"])
+    with store.lock():
+        token = auth.create_session(u["id"])
+        users = auth.load_users()
+        for x in users:
+            if x["id"] == u["id"]:
+                x["lastLoginAt"] = _now_ms()
+        auth.save_users(users)
     auth.set_cookie(response, token, request)
-    users = auth.load_users()
-    for x in users:
-        if x["id"] == u["id"]:
-            x["lastLoginAt"] = _now_ms()
-    auth.save_users(users)
     _audit(u, "login")
     return _me_payload(u)
 
@@ -2083,19 +2120,21 @@ def change_password(body: PasswordIn, user: dict = Depends(auth.current_user)):
         raise HTTPException(400, "Mật khẩu hiện tại không đúng")
     if err := auth.validate_password(body.new):
         raise HTTPException(400, err)
-    users = auth.load_users()
-    for x in users:
-        if x["id"] == user["id"]:
-            x["passwordHash"] = auth.hash_password(body.new)
-            x["mustChangePassword"] = False
-    auth.save_users(users)
+    new_hash = auth.hash_password(body.new)
+    with store.lock():
+        users = auth.load_users()
+        for x in users:
+            if x["id"] == user["id"]:
+                x["passwordHash"] = new_hash
+                x["mustChangePassword"] = False
+        auth.save_users(users)
     _audit(user, "password.change")
     return {"ok": True}
 
 
 @app.get("/api/users")
 def list_users(user: dict = Depends(auth.require("admin"))):
-    with _data_lock:
+    with store.lock():
         emps = {e["id"]: e for e in _load_employees()}
     return [{**auth.public_user(u), "employee": _emp_brief(emps.get(u.get("employeeId")))} for u in auth.load_users()]
 
@@ -2106,27 +2145,30 @@ def create_user(body: UserIn, user: dict = Depends(auth.require("admin"))):
         raise HTTPException(409, "Tên đăng nhập đã tồn tại")
     if body.role in ("manager", "employee") and not body.employeeId:
         raise HTTPException(400, "Vai trò Trưởng phòng / Nhân viên phải gắn với một nhân viên")
-    with _data_lock:
+    password_hash = auth.hash_password(body.password)
+    with store.lock():
         emps = _load_employees()
-    if body.employeeId and not any(e["id"] == body.employeeId for e in emps):
-        raise HTTPException(404, "Không tìm thấy nhân viên để gắn tài khoản")
-    users = auth.load_users()
-    if body.employeeId and any(u.get("employeeId") == body.employeeId for u in users):
-        raise HTTPException(409, "Nhân viên này đã có tài khoản")
-    nu = {
-        "id": _new_id(),
-        "username": body.username.strip().lower(),
-        "name": body.name.strip(),
-        "passwordHash": auth.hash_password(body.password),
-        "role": body.role,
-        "employeeId": body.employeeId,
-        "active": True,
-        "mustChangePassword": False,
-        "createdAt": _now_ms(),
-        "lastLoginAt": None,
-    }
-    users.append(nu)
-    auth.save_users(users)
+        if body.employeeId and not any(e["id"] == body.employeeId for e in emps):
+            raise HTTPException(404, "Không tìm thấy nhân viên để gắn tài khoản")
+        users = auth.load_users()
+        if auth.find_user(body.username):
+            raise HTTPException(409, "Tên đăng nhập đã tồn tại")
+        if body.employeeId and any(u.get("employeeId") == body.employeeId for u in users):
+            raise HTTPException(409, "Nhân viên này đã có tài khoản")
+        nu = {
+            "id": _new_id(),
+            "username": body.username.strip().lower(),
+            "name": body.name.strip(),
+            "passwordHash": password_hash,
+            "role": body.role,
+            "employeeId": body.employeeId,
+            "active": True,
+            "mustChangePassword": False,
+            "createdAt": _now_ms(),
+            "lastLoginAt": None,
+        }
+        users.append(nu)
+        auth.save_users(users)
     _audit(user, "user.create", nu["username"], {"role": body.role, "employeeId": body.employeeId})
     return auth.public_user(nu)
 
@@ -2134,60 +2176,61 @@ def create_user(body: UserIn, user: dict = Depends(auth.require("admin"))):
 @app.post("/api/users/bulk-employees", status_code=201)
 def create_employee_accounts(user: dict = Depends(auth.require("admin"))):
     """Tạo tài khoản 'Nhân viên' cho mọi nhân viên đang làm chưa có tài khoản (user = mã NV, mật khẩu = 123456)."""
-    with _data_lock:
+    with store.lock():
         emps = [e for e in _load_employees() if e.get("active", True)]
-    users = auth.load_users()
-    linked = {u.get("employeeId") for u in users}
-    taken = {u["username"].lower() for u in users}
-    created = []
-    for e in emps:
-        if e["id"] in linked:
-            continue
-        uname = e["code"].lower()
-        if uname in taken:
-            uname = f"{uname}-{e['id'][:4]}"
-        users.append({
-            "id": _new_id(), "username": uname, "name": e["name"], "passwordHash": auth.hash_password(auth.DEFAULT_PASSWORD),
-            "role": "employee", "employeeId": e["id"], "active": True, "mustChangePassword": False, "createdAt": _now_ms(), "lastLoginAt": None,
-        })
-        taken.add(uname)
-        created.append({"username": uname, "name": e["name"], "code": e["code"]})
-    auth.save_users(users)
+        users = auth.load_users()
+        linked = {u.get("employeeId") for u in users}
+        taken = {u["username"].lower() for u in users}
+        created = []
+        for e in emps:
+            if e["id"] in linked:
+                continue
+            uname = e["code"].lower()
+            if uname in taken:
+                uname = f"{uname}-{e['id'][:4]}"
+            users.append({
+                "id": _new_id(), "username": uname, "name": e["name"], "passwordHash": auth.hash_password(auth.DEFAULT_PASSWORD),
+                "role": "employee", "employeeId": e["id"], "active": True, "mustChangePassword": False, "createdAt": _now_ms(), "lastLoginAt": None,
+            })
+            taken.add(uname)
+            created.append({"username": uname, "name": e["name"], "code": e["code"]})
+        auth.save_users(users)
     _audit(user, "user.bulk", "", {"created": len(created)})
     return {"created": created, "defaultPassword": auth.DEFAULT_PASSWORD}
 
 
 @app.patch("/api/users/{uid}")
 def patch_user(uid: str, body: UserPatch, user: dict = Depends(auth.require("admin"))):
-    users = auth.load_users()
-    target = next((u for u in users if u["id"] == uid), None)
-    if not target:
-        raise HTTPException(404, "Không tìm thấy tài khoản")
-    data = body.model_dump(exclude_unset=True)
-    admins = [u for u in users if u["role"] == "admin" and u.get("active", True)]
-    if target["role"] == "admin" and len(admins) <= 1 and (data.get("role") not in (None, "admin") or data.get("active") is False):
-        raise HTTPException(400, "Phải giữ ít nhất một tài khoản quản trị đang hoạt động")
-    if uid == user["id"] and data.get("active") is False:
-        raise HTTPException(400, "Không thể tự khoá tài khoản của mình")
-    if "password" in data and data["password"]:
-        target["passwordHash"] = auth.hash_password(data.pop("password"))
-        target["mustChangePassword"] = False
-        auth.destroy_user_sessions(uid)
-    elif "password" in data:
-        data.pop("password")
-    if "employeeId" in data and data["employeeId"]:
-        if any(u.get("employeeId") == data["employeeId"] and u["id"] != uid for u in users):
-            raise HTTPException(409, "Nhân viên này đã gắn với tài khoản khác")
-    for k, v in data.items():
-        if k == "name" and v is not None:
-            target[k] = v.strip()
-        elif k in ("role", "employeeId", "active"):
-            target[k] = v
-    if target["role"] in ("manager", "employee") and not target.get("employeeId"):
-        raise HTTPException(400, "Vai trò Trưởng phòng / Nhân viên phải gắn với một nhân viên")
-    if data.get("active") is False:
-        auth.destroy_user_sessions(uid)
-    auth.save_users(users)
+    with store.lock():
+        users = auth.load_users()
+        target = next((u for u in users if u["id"] == uid), None)
+        if not target:
+            raise HTTPException(404, "Không tìm thấy tài khoản")
+        data = body.model_dump(exclude_unset=True)
+        admins = [u for u in users if u["role"] == "admin" and u.get("active", True)]
+        if target["role"] == "admin" and len(admins) <= 1 and (data.get("role") not in (None, "admin") or data.get("active") is False):
+            raise HTTPException(400, "Phải giữ ít nhất một tài khoản quản trị đang hoạt động")
+        if uid == user["id"] and data.get("active") is False:
+            raise HTTPException(400, "Không thể tự khoá tài khoản của mình")
+        if "password" in data and data["password"]:
+            target["passwordHash"] = auth.hash_password(data.pop("password"))
+            target["mustChangePassword"] = False
+            auth.destroy_user_sessions(uid)
+        elif "password" in data:
+            data.pop("password")
+        if "employeeId" in data and data["employeeId"]:
+            if any(u.get("employeeId") == data["employeeId"] and u["id"] != uid for u in users):
+                raise HTTPException(409, "Nhân viên này đã gắn với tài khoản khác")
+        for k, v in data.items():
+            if k == "name" and v is not None:
+                target[k] = v.strip()
+            elif k in ("role", "employeeId", "active"):
+                target[k] = v
+        if target["role"] in ("manager", "employee") and not target.get("employeeId"):
+            raise HTTPException(400, "Vai trò Trưởng phòng / Nhân viên phải gắn với một nhân viên")
+        if data.get("active") is False:
+            auth.destroy_user_sessions(uid)
+        auth.save_users(users)
     _audit(user, "user.update", target["username"], {k: v for k, v in data.items()})
     return auth.public_user(target)
 
@@ -2196,13 +2239,14 @@ def patch_user(uid: str, body: UserPatch, user: dict = Depends(auth.require("adm
 def delete_user(uid: str, user: dict = Depends(auth.require("admin"))):
     if uid == user["id"]:
         raise HTTPException(400, "Không thể xoá tài khoản đang đăng nhập")
-    users = auth.load_users()
-    target = next((u for u in users if u["id"] == uid), None)
-    if not target:
-        raise HTTPException(404, "Không tìm thấy tài khoản")
-    if target["role"] == "admin" and len([u for u in users if u["role"] == "admin"]) <= 1:
-        raise HTTPException(400, "Không thể xoá tài khoản quản trị cuối cùng")
-    auth.save_users([u for u in users if u["id"] != uid])
-    auth.destroy_user_sessions(uid)
+    with store.lock():
+        users = auth.load_users()
+        target = next((u for u in users if u["id"] == uid), None)
+        if not target:
+            raise HTTPException(404, "Không tìm thấy tài khoản")
+        if target["role"] == "admin" and len([u for u in users if u["role"] == "admin"]) <= 1:
+            raise HTTPException(400, "Không thể xoá tài khoản quản trị cuối cùng")
+        auth.save_users([u for u in users if u["id"] != uid])
+        auth.destroy_user_sessions(uid)
     _audit(user, "user.delete", target["username"])
     return {"ok": True}

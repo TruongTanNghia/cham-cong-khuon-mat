@@ -1,8 +1,9 @@
 """
 Xác thực & phân quyền cho ĐIỂM MẶT.
 
-- Người dùng lưu tại data/users.json, mật khẩu băm PBKDF2-SHA256 (thư viện chuẩn, không cần phụ thuộc).
-- Phiên đăng nhập = cookie HttpOnly `dm_session` (7 ngày), lưu data/sessions.json để sống qua khởi động lại.
+- Người dùng lưu trong tài liệu "users" của store (trên máy: data/users.json; Vercel: Postgres),
+  mật khẩu băm PBKDF2-SHA256 (thư viện chuẩn, không cần phụ thuộc).
+- Phiên đăng nhập = cookie HttpOnly `dm_session` (7 ngày), lưu tài liệu "sessions" để sống qua khởi động lại.
 - Vai trò:
     admin    : toàn quyền (cài đặt, tài khoản, mở lại tháng đã chốt, xoá dữ liệu)
     hr       : nhân sự — quản lý nhân viên, nhật ký, duyệt đơn, chốt công, xuất báo cáo
@@ -15,19 +16,17 @@ from __future__ import annotations
 
 import hashlib
 import hmac
-import json
 import os
 import secrets
-import threading
 import time
-from pathlib import Path
 from typing import Callable
 
 from fastapi import HTTPException, Request, Response
 
-DATA_DIR = Path(__file__).resolve().parent / "data"
-USERS_FILE = DATA_DIR / "users.json"
-SESSIONS_FILE = DATA_DIR / "sessions.json"
+import store
+
+USERS_DOC = "users"
+SESSIONS_DOC = "sessions"
 
 COOKIE = "dm_session"
 SESSION_TTL_S = 7 * 24 * 3600
@@ -39,24 +38,8 @@ DEFAULT_PASSWORD = "123456"
 DEFAULT_ADMIN = {"username": "admin", "password": DEFAULT_PASSWORD, "name": "Quản trị viên"}
 _LEGACY_ADMIN_PASSWORD = "admin123"
 
-_lock = threading.Lock()
-
-
 # ── lưu trữ ──────────────────────────────────────────────────
-
-
-def _read(path: Path, fallback):
-    try:
-        return json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return fallback
-
-
-def _write(path: Path, value) -> None:
-    DATA_DIR.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(value, ensure_ascii=False), encoding="utf-8")
-    tmp.replace(path)
+# Đọc-sửa-ghi người dùng/phiên phải nằm trong store.lock() (lồng nhau được).
 
 
 def _now_ms() -> int:
@@ -64,19 +47,19 @@ def _now_ms() -> int:
 
 
 def load_users() -> list[dict]:
-    return _read(USERS_FILE, [])
+    return store.read(USERS_DOC, [])
 
 
 def save_users(users: list[dict]) -> None:
-    _write(USERS_FILE, users)
+    store.write(USERS_DOC, users)
 
 
 def _load_sessions() -> dict:
-    return _read(SESSIONS_FILE, {})
+    return store.read(SESSIONS_DOC, {})
 
 
 def _save_sessions(s: dict) -> None:
-    _write(SESSIONS_FILE, s)
+    store.write(SESSIONS_DOC, s)
 
 
 # ── mật khẩu ─────────────────────────────────────────────────
@@ -128,7 +111,7 @@ def public_user(u: dict) -> dict:
 
 def ensure_default_admin() -> bool:
     """Tạo tài khoản admin mặc định nếu chưa có người dùng nào. Trả True nếu vừa tạo."""
-    with _lock:
+    with store.lock():
         users = load_users()
         if users:
             _drop_forced_change(users)
@@ -195,7 +178,7 @@ def get_user(uid: str) -> dict | None:
 
 def create_session(user_id: str) -> str:
     token = secrets.token_urlsafe(32)
-    with _lock:
+    with store.lock():
         sessions = _load_sessions()
         now = _now_ms()
         # dọn phiên hết hạn
@@ -208,7 +191,7 @@ def create_session(user_id: str) -> str:
 def destroy_session(token: str | None) -> None:
     if not token:
         return
-    with _lock:
+    with store.lock():
         sessions = _load_sessions()
         if token in sessions:
             del sessions[token]
@@ -216,7 +199,7 @@ def destroy_session(token: str | None) -> None:
 
 
 def destroy_user_sessions(user_id: str) -> None:
-    with _lock:
+    with store.lock():
         sessions = _load_sessions()
         sessions = {t: s for t, s in sessions.items() if s["userId"] != user_id}
         _save_sessions(sessions)

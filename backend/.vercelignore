@@ -1,0 +1,5 @@
+# Dữ liệu thật trên máy (khuôn mặt, mật khẩu, phiên đăng nhập) — không bao giờ tải lên
+data/
+__pycache__/
+*.pyc
+.venv/

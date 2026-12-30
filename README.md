@@ -27,13 +27,38 @@ Backend Python (FastAPI, port 8000)                  ← backend/main.py
    │              → quy tắc ghi công (1 VÀO + 1 RA mỗi ngày, cooldown, xác nhận tay khi độ khớp thấp)
    ├─ Bảng công : tính từ sự kiện + ca làm việc + lịch nghỉ + đơn từ đã duyệt
    ├─ Đơn từ    : nghỉ phép · bổ sung công · giải trình đi muộn (duyệt → áp dụng)
-   └─ Lưu trữ   : backend/data/*.json + snapshots/ (ảnh lúc chấm công)
+   └─ Lưu trữ   : backend/store.py — chạy trên máy: backend/data/*.json + ảnh;
+                  có DATABASE_URL (Vercel): toàn bộ dữ liệu và ảnh nằm trong Postgres
 ```
 
 ## Chạy nhanh trên Windows
 
 - Bấm đúp `chay-server.bat`: bật backend và giao diện, mở http://localhost:3200.
 - Bấm đúp `deploy.bat`: như trên, kèm link HTTPS công khai qua Cloudflare Tunnel (cần cài `cloudflared`). Link được chép sẵn, đổi mỗi lần chạy và tắt khi đóng cửa sổ.
+
+## Deploy lên Vercel
+
+Dùng 2 project Vercel từ cùng repo này, cộng một cơ sở dữ liệu Postgres (Neon). Vercel không giữ file giữa các lần chạy,
+nên khi có biến `DATABASE_URL` (hoặc `POSTGRES_URL`) backend tự lưu mọi thứ vào Postgres. Giờ chấm công luôn tính theo giờ Việt Nam,
+dù máy chủ Vercel chạy giờ UTC.
+
+1. **Backend**: Vercel → Add New → Project → chọn repo → **Root Directory = `backend`** (Vercel tự nhận FastAPI ở `main.py`, Python 3.12).
+   Trước khi bấm Deploy: tab Storage → Create Database → **Neon (Postgres)** → Connect vào project này
+   (tự thêm `DATABASE_URL`). Deploy xong, mở `https://<backend>.vercel.app/api/health` phải thấy `"storage":"postgres"`.
+2. **Frontend**: Add New → Project → chọn lại repo, **Root Directory để trống** (Next.js),
+   thêm biến môi trường `BACKEND_URL = https://<backend>.vercel.app` (không có dấu `/` cuối) → Deploy.
+   Mọi đường dẫn `/api`, `/snapshots`, `/alerts`, `/branding` được chuyển sang backend nên cookie đăng nhập vẫn chạy như một trang.
+3. Đăng nhập `admin / 123456`. Cơ sở dữ liệu mới thì trống, bắt đầu với cài đặt mặc định.
+   Muốn mang dữ liệu đang có trên máy lên (nhân viên, khuôn mặt, chấm công, tài khoản):
+
+   ```powershell
+   pip install "psycopg[binary]" psycopg_pool
+   $env:DATABASE_URL = "postgresql://...chuỗi kết nối Neon..."
+   python backend/db_import.py      # thêm --force nếu cơ sở dữ liệu đã có dữ liệu
+   ```
+
+Lưu ý: `.vercelignore` chặn `backend/data/` (khuôn mặt, mật khẩu) không bị tải lên. Link Vercel là công khai,
+mà admin đang dùng mật khẩu demo `123456` — đổi mật khẩu admin nếu dùng thật.
 
 ## Chạy app (2 cửa sổ terminal)
 

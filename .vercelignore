@@ -1,0 +1,6 @@
+# Dữ liệu thật của backend (khuôn mặt, mật khẩu, phiên đăng nhập) — không bao giờ tải lên
+backend/data/
+backend/__pycache__/
+backend/.venv/
+docs/
+.next/
